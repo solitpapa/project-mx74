@@ -6,6 +6,7 @@ on:
     branches: [qobuz-authorized-integration]
     paths:
       - '.github/workflows/build-sonoma.yml'
+      - 'requirements-qt-sonoma.txt'
 
 permissions:
   contents: read
