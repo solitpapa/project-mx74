@@ -6,6 +6,7 @@ on:
     branches: [qobuz-authorized-integration]
     paths:
       - '.github/workflows/validate-full-regression.yml'
+      - 'migrate_v0210.py'
 
 permissions:
   contents: read
