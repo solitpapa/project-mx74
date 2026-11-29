@@ -1,4 +1,4 @@
-name: Technical B14 compilation and archive validation (TIDAL only)
+name: Publish verified B14 (TIDAL only, macOS ARM64)
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Compile technical candidate without publishing app
+    name: Compile and verify separate TIDAL-only B14
     if: github.ref == 'refs/heads/qobuz-authorized-integration'
     runs-on: macos-15
     timeout-minutes: 100
@@ -216,7 +216,7 @@ jobs:
           def verified(path):
               root = ET.parse(path).getroot()
               cases = list(root.iter("testcase"))
-              assert len(cases) >= 1208, (path, len(cases))
+              assert len(cases) >= 1210, (path, len(cases))
               for case in cases:
                   assert not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")), (path, case.attrib)
               return Counter((case.get("classname"), case.get("name")) for case in cases)
@@ -250,15 +250,15 @@ jobs:
           ditto "$APP" 'output/Waves Custom.app'
           test -d 'output/Waves Custom.app/Contents/MacOS'
           ditto -c -k --sequesterRsrc --keepParent 'output/Waves Custom.app' \
-            'output/Waves-Custom-v0.2.10-Build14-TECHNICAL-TIDAL-ONLY-Mac-ARM64.zip'
-          shasum -a 256 'output/Waves-Custom-v0.2.10-Build14-TECHNICAL-TIDAL-ONLY-Mac-ARM64.zip' > output/SHA256SUMS.txt
-          unzip -tq 'output/Waves-Custom-v0.2.10-Build14-TECHNICAL-TIDAL-ONLY-Mac-ARM64.zip'
+            'output/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip'
+          shasum -a 256 'output/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip' > output/SHA256SUMS.txt
+          unzip -tq 'output/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip'
           verify_dir="$(mktemp -d)"
-          ditto -x -k 'output/Waves-Custom-v0.2.10-Build14-TECHNICAL-TIDAL-ONLY-Mac-ARM64.zip' "$verify_dir"
+          ditto -x -k 'output/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip' "$verify_dir"
           codesign --verify --deep --strict --verbose=2 "$verify_dir/Waves Custom.app"
           rm -rf "$verify_dir"
           cp UPSTREAM_COMMIT.txt output/
-          printf '%s\n' 'INTERNAL TECHNICAL CANDIDATE: TIDAL only; Qobuz integration incomplete. Not a final release.' > output/BUILD_NOTES.md
+          printf '%s\n' 'B14 TIDAL-only edition requested by user. Qobuz not included. macOS 15+ ARM64; ad hoc signed, not Apple notarized. Offline regression only.' > output/BUILD_NOTES.md
 
       - name: Include corresponding modified sources (AGPL)
         run: |
@@ -275,9 +275,51 @@ jobs:
           binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
           shasum -a 256 -c output/SHA256SUMS.txt
-          printf '%s\n' 'PASS: ARM64 executable, ad hoc signature and local ZIP extraction verified; not a final release.' > output/TECHNICAL_VALIDATION.txt
+          printf '%s\n' 'PASS: ARM64 executable, ad hoc signature and local ZIP extraction verified; not the complete Qobuz edition.' > output/TECHNICAL_VALIDATION.txt
 
-      - name: Preserve only technical evidence, not the incomplete app
+      - name: Upload matching sources and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: B14-TIDAL-only-source-and-checksums
+          path: |
+            output/Waves-Custom-v0.2.10-modified-source.tar.gz
+            output/SHA256SUMS.txt
+            output/UPSTREAM_COMMIT.txt
+            output/BUILD_NOTES.md
+            output/patches/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload explicitly requested TIDAL-only ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Waves-Custom-B14-TIDAL-only-ARM64
+          path: output/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Download uploaded artifact to verify transport
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Waves-Custom-B14-TIDAL-only-ARM64
+          path: transport-check
+
+      - name: Verify published bytes, ZIP, signature and architecture
+        run: |
+          set -euo pipefail
+          zip='transport-check/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-Mac-ARM64.zip'
+          cmp "$zip" "output/${zip##*/}"
+          unzip -tq "$zip"
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          ditto -x -k "$zip" "$verify_dir"
+          app="$verify_dir/Waves Custom.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
+          printf '%s\n' 'PASS: uploaded ZIP matches locally verified bytes and extracted ARM64 app signature is valid.'
+
+      - name: Preserve test and packaging evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
