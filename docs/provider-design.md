@@ -20,3 +20,10 @@ Native navigation tab Qobuz (web) opens the official web player in the user's de
 - Tests: synthetic data only; cancellation, duplicate IDs across providers, partial playlist, destination isolation, file integrity, rejection, permission failures and no credential leakage. Two full offline regression runs and archive verification before release. Never test a real account in cloud CI.
 
 Direct automated Qobuz account integration remains blocked pending documented authorization and verified API capabilities. Do not describe the portal as a complete integration.
+
+## Product requirements confirmed 2026-11-29
+- Browser authorization is the only acceptable external step: the user signs in on Qobuz's own domain, then returns to Waves through a registered and validated callback. No password collection or embedded browser password form in Waves. Do not equate opening the web player with a successful sign-in.
+- Native Waves Qobuz workspace: own playlists, single-track lookup, explicit authorized download/import queue, per-track progress, cancellation, Download Missing, Redownload with confirmation, Find Replacement with manual selection, and missing/duplicate reporting. No separate Qobuz GUI process or web dashboard for these operations.
+- Preserve original FLAC resolution and metadata where permanent file export is explicitly authorized; no conversion from lower quality to represent Hi-Res. Use existing destination settings and flat playlist directories. Keep TIDAL and Qobuz account state and provider identities isolated.
+- Release gate: two matching full offline regression runs including new Qobuz tests, macOS ARM64 package/ZIP integrity and signature verification, and separate local validation using an authorized account before claiming live functionality. Do not expose credentials in a public repo or cloud CI.
+- Browser authentication alone does not grant application API credentials or permanent-file export rights; verify both before enabling live provider operations. A Qobuz web-player button is not a completed native integration.
