@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     name: Compile and package Waves v0.2.10 for Apple Silicon
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/qobuz-authorized-integration'
     runs-on: macos-15
     timeout-minutes: 100
     defaults:
@@ -58,6 +58,7 @@ jobs:
           git clone --quiet --no-checkout https://github.com/iamprivacy/Waves.git waves-src
           git -C waves-src checkout --detach 742f8efd7b7903533a73ffa6eb85bf5ae4241c68
           python migrate_v0210.py waves-src
+          python patches/patch_qobuz_portal.py waves-src
           python patches/harden_ffmpeg.py waves-src
           python patches/test_ffmpeg_signature_gate.py waves-src
           sha="$(git -C waves-src rev-parse HEAD)"
