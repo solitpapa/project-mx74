@@ -85,6 +85,9 @@ def search_queries(source):
     base, version, guests = title_parts(source.get("title"))
     first = str(source.get("artist") or "").split(", ", 1)[0].strip()
     ordered = [search_query(source)]
+    isrc = str(source.get("isrc") or "").strip()
+    if isrc:
+        ordered.append(isrc)
     if guests:
         ordered.append(" ".join([base, first, *sorted(guests)]))
     if version:
@@ -118,6 +121,7 @@ edit(b, '    @Slot(int, int)\n    def findReplacements(self, qid, offset):\n    
         """Bounded catalogue search; no media requests and no automatic approval."""
         manual = str(manual or "").strip()[:256]
         source_id = str(source_id or "")''')
+edit(b, '            api_waits_wake_for(stop)\n            try:\n                for source in batch:', '            api_waits_wake_for(stop)\n            try:\n                playlist_candidates = _replacement.candidate_pool(ledger)\n                for source in batch:')
 edit(b, '        batch = sources[offset:offset+_replacement.PAGE]', '''        batch = sources[offset:offset+_replacement.PAGE]
         if source_id:
             batch = [source for source in sources if source["id"] == source_id]
@@ -151,7 +155,7 @@ edit(b, '''                    result = session.search(_replacement.search_query
                             rejected[reason] = rejected.get(reason, 0) + 1
                     # Check available cached playlist entries in the worker, never scan on GUI.
                     if not manual:
-                        for candidate in _replacement.candidate_pool(ledger):
+                        for candidate in playlist_candidates:
                             if stop.is_set():
                                 break
                             consider(candidate)
