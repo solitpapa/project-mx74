@@ -21,9 +21,7 @@ def edit(path, old, new):
     p.write_text(s, encoding="utf-8")
 
 exporter = (here / "authorized_flac_export.py").read_text(encoding="utf-8")
-old = "check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)"
-assert exporter.count(old) == 1
-exporter = exporter.replace(old, "check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)")
+assert "stderr=subprocess.PIPE, timeout=300)" in exporter, "Expected bounded verified exporter"
 for target, source in (
     ("waves/custom_local_flac.py", exporter),
     ("waves/waves_ui/qobuz_local.py", (here / "qobuz_local_controller.py").read_text(encoding="utf-8")),
