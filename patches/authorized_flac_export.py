@@ -36,7 +36,7 @@ def verified(path, flac_tool):
     if not audio.info.total_samples or not audio.info.sample_rate:
         raise ValueError("FLAC lacks valid audio information")
     subprocess.run([str(flac_tool), "--test", "--silent", "--", str(Path(path).absolute())],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
     return audio
 
 
