@@ -89,7 +89,8 @@ def test_native_qml_import_scenario(local_fixture, tmp_path):
     base, source, _ = local_fixture
     home = tmp_path / "home"
     home.mkdir()
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(home), XDG_CONFIG_HOME=str(home))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(home), XDG_CONFIG_HOME=str(home),
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]))
     proc = subprocess.run([sys.executable, __file__, "--scenario", str(base), str(source)],
                           env=env, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
