@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: waves-sonoma-package-${{ github.ref }}
@@ -360,6 +361,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload explicitly requested TIDAL-only ZIP
+        id: sonoma_upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Waves-Custom-B14-TIDAL-only-Sonoma-ARM64
@@ -368,10 +370,23 @@ jobs:
           if-no-files-found: error
 
       - name: Download uploaded artifact to verify transport
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: Waves-Custom-B14-TIDAL-only-Sonoma-ARM64
-          path: transport-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.sonoma_upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.sonoma_upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT_ID"
+          test -n "$ARTIFACT_DIGEST"
+          mkdir -p transport-check
+          curl --fail --silent --show-error --location --retry 8 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            -o "$RUNNER_TEMP/sonoma-transport.zip"
+          printf '%s  %s\n' "$ARTIFACT_DIGEST" "$RUNNER_TEMP/sonoma-transport.zip" | shasum -a 256 -c -
+          unzip -tq "$RUNNER_TEMP/sonoma-transport.zip"
+          unzip -q "$RUNNER_TEMP/sonoma-transport.zip" -d transport-check
 
       - name: Verify published bytes, ZIP, signature and architecture
         run: |
