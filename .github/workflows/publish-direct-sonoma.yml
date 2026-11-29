@@ -1,0 +1,110 @@
+name: Publish direct verified B14 Sonoma TIDAL ZIP without rebuilding
+on:
+  workflow_dispatch:
+  push:
+    branches: [qobuz-authorized-integration]
+    paths:
+      - '.github/workflows/publish-direct-sonoma.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-direct-sonoma
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP_ID: '15311695663'
+      SOURCE_ID: '15310714580'
+      APP_DIGEST: '67f0f1000570bc424e16ca13fa79a1b5965ec9928c2eb324ad95c16c6779b1f8'
+      SOURCE_DIGEST: '067f4fdd3f867be4ba2b6c5a685ac95e9578b511adb7bc287558febbaa02a5f8'
+    steps:
+      - name: Retrieve existing archives and verify transport digest
+        run: |
+          set -euo pipefail
+          mkdir -p app-archive source-archive
+          for kind in app source; do
+            if [ "$kind" = app ]; then id="$APP_ID"; digest="$APP_DIGEST"; else id="$SOURCE_ID"; digest="$SOURCE_DIGEST"; fi
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 --max-time 120 \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" \
+              -o "$kind.zip"
+            printf '%s  %s.zip\n' "$digest" "$kind" | shasum -a 256 -c -
+            unzip -tq "$kind.zip"
+            unzip -q "$kind.zip" -d "$kind-archive"
+          done
+      - name: Compare inner ZIP with original checksum and verify extracted app
+        run: |
+          set -euo pipefail
+          zip="$(find app-archive -type f -name 'Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-SONOMA-ARM64.zip')"
+          sums="$(find source-archive -type f -name SHA256SUMS.txt)"
+          test -f "$zip"
+          test -f "$sums"
+          expected="$(awk '/Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-SONOMA-ARM64.zip$/ {print $1}' "$sums")"
+          printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$'
+          printf '%s  %s\n' "$expected" "$zip" | shasum -a 256 -c -
+          unzip -tq "$zip"
+          dest="$(mktemp -d)"
+          trap 'rm -rf "$dest"' EXIT
+          ditto -x -k "$zip" "$dest"
+          app="$dest/Waves Custom.app"
+          plist="$app/Contents/Info.plist"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 14.0
+          export VERIFY_APP="$app"
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+          app = pathlib.Path(os.environ["VERIFY_APP"])
+          magics = {bytes.fromhex(v) for v in ("feedface","cefaedfe","feedfacf","cffaedfe","cafebabe","bebafeca","cafebabf","bfbafeca")}
+          count = 0
+          for p in app.rglob("*"):
+              if not p.is_file() or p.is_symlink(): continue
+              with p.open("rb") as f:
+                  if f.read(4) not in magics: continue
+              s = subprocess.check_output(["otool","-arch","all","-l",str(p)], text=True)
+              vals = re.findall(r"(?m)^\s*minos\s+(\d+(?:\.\d+){0,2})\s*$", s)
+              vals += re.findall(r"LC_VERSION_MIN_MACOSX\s*\n\s*cmdsize\s+\d+\s*\n\s*version\s+(\d+(?:\.\d+){0,2})", s)
+              assert vals, p
+              for v in vals:
+                  t = tuple(map(int,v.split(".")))
+                  assert (t+(0,0,0))[:3] <= (14,0,0), (str(p),v)
+              count += 1
+          assert count > 0
+          print(f"PASS: {count} Mach-O files satisfy macOS 14.0 floor")
+          PY
+          echo "PASS: existing published B14 Sonoma ZIP, SHA256, extracted ARM64 signature and binary compatibility verified; no recompilation."
+
+      - name: Publish direct standalone ZIP and matching sources, not a nested Actions ZIP
+        run: |
+          set -euo pipefail
+          tag="custom-v0.2.10-b14-tidal-sonoma"
+          appzip="$(find app-archive -type f -name 'Waves-Custom-v0.2.10-Build14-TIDAL-ONLY-SONOMA-ARM64.zip')"
+          source="$(find source-archive -type f -name 'Waves-Custom-v0.2.10-modified-source.tar.gz')"
+          sums="$(find source-archive -type f -name SHA256SUMS.txt)"
+          notes="$(find source-archive -type f -name BUILD_NOTES.md)"
+          test -f "$appzip" && test -f "$source" && test -f "$sums" && test -f "$notes"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --target 4726a73502d30a973e6f008cd5cc9f00a7111e49 --draft --prerelease \
+              --title "Waves Custom B14 TIDAL-only – Sonoma ARM64" \
+              --notes "Single directly downloadable macOS ZIP. 1212 offline tests passed twice, audit passed, 137 Mach-O files verified for macOS 14.0, ad hoc signed, not notarized or runtime-tested on Sonoma. Qobuz not included. Corresponding AGPL sources are separate assets." \
+              "$appzip" "$source" "$sums" "$notes"
+          fi
+          mkdir -p release-check
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --pattern '*.tar.gz' --pattern 'SHA256SUMS.txt' --dir release-check
+          cmp "$appzip" "release-check/$(basename "$appzip")"
+          cmp "$source" "release-check/$(basename "$source")"
+          cmp "$sums" release-check/SHA256SUMS.txt
+          unzip -tq "release-check/$(basename "$appzip")"
+          dest="$(mktemp -d)"
+          trap 'rm -rf "$dest"' EXIT
+          ditto -x -k "release-check/$(basename "$appzip")" "$dest"
+          codesign --verify --deep --strict --verbose=2 "$dest/Waves Custom.app"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets
+          echo "PASS: directly downloadable single ZIP verified from release before publication."
