@@ -50,7 +50,6 @@ Window {
     // No implicit requests at application startup or on QML creation.
     function showLibrary() {
         libraryWindow.show()
-        libraryWindow.raise()
         libraryWindow.requestActivate()
         if (!libraryWindow.openedBefore) {
             libraryWindow.openedBefore = true
@@ -111,5 +110,5 @@ edit("waves/waves_ui/qml/Main.qml", '''                    text: "Open official 
                     onClicked: Qt.openUrlExternally("https://play.qobuz.com/")''',
      '''                    objectName: "qobuzBrowseLibrary"
                     text: "Browse Qobuz library"
-                    onClicked: root.openQobuzWebLibrary()''')
+                    onClicked: { qobuzLocalPopup.close(); root.openQobuzWebLibrary() }''')
 print("B17 native WebKit official library window; no provider API, scripts or download integration")
