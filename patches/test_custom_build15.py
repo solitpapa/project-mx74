@@ -72,7 +72,7 @@ def fake_bridge(tmp_path, monkeypatch, source, session, ledger=None):
         _replacement_description=lambda track: track,
         _emit_from_worker=lambda signal, payload: emitted.append(payload),
     )
-    monkeypatch.setattr(backend, "Worker", lambda fn: fn())
+    monkeypatch.setattr(backend, "Worker", lambda fn: fn)
     monkeypatch.setattr(backend, "api_waits_wake_for", lambda event: None)
     return bridge, emitted
 
