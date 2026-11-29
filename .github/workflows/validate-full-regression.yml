@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/validate-full-regression.yml'
       - 'migrate_v0210.py'
+      - 'patches/test_custom_build8.py'
 
 permissions:
   contents: read
@@ -217,7 +218,7 @@ jobs:
           def verified(path):
               root = ET.parse(path).getroot()
               cases = list(root.iter("testcase"))
-              assert len(cases) >= 1208, (path, len(cases))
+              assert len(cases) >= 1212, (path, len(cases))
               for case in cases:
                   assert not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")), (path, case.attrib)
               return Counter((case.get("classname"), case.get("name")) for case in cases)
