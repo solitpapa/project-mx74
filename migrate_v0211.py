@@ -55,7 +55,7 @@ git("add", DOWNLOAD, BACKEND)
 commit("Normalize two reviewed overlap anchors before merging author release")
 
 author_paths = set(git("diff", "--name-only", BASE, NEW).splitlines())
-p = subprocess.run(["git", "-C", str(ROOT), "merge", "--no-commit", "--no-ff", NEW],
+p = subprocess.run(["git", "-C", str(ROOT), "-c", "user.name=Migration build", "-c", "user.email=build@example.invalid", "merge", "--no-commit", "--no-ff", NEW],
                    text=True, capture_output=True)
 print(p.stdout, p.stderr, flush=True)
 if p.returncode:
