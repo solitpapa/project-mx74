@@ -1,0 +1,5 @@
+# Additional provider design (not implemented)
+
+Reference: https://github.com/peykc/qobuz-dl-gui, GPL-3.0, release v1.4.1. No source from this project has been imported. Review upstream licensing, authentication, and network operations before incorporating anything.
+
+Native QML provider selector; retain the existing TIDAL backend and introduce a separate authorized Qobuz provider. Shared normalized metadata, provider-prefixed identities, playlist/album paths, queue, local FLAC validation, destination-only missing checks, overwrite confirmation, manual replacement approval, and separate account profiles. Purchased/otherwise authorized files only; streaming subscription access is distinct from permanent file export. Never reuse app secrets, extract third-party client credentials, or bypass service restrictions. No web server or automatic updates; no credentials in CI. Use fixtures to exercise pagination, errors, pause/resume, path safety and cross-provider collision isolation before a live test.

@@ -1,0 +1,25 @@
+"""Minimal bounded collection scheduling patch for pinned Waves 0.2.9."""
+import ast
+from pathlib import Path
+import sys
+
+OLD = "        # Iterate through list items. Gate on THIS collection's own task, never on\n        # `progress.finished`: that is `all(task.finished)` over every task on the\n        # bar, including the per-track ones, and a track task only completes on\n        # success. A single failed track therefore left the whole item list being\n        # re-submitted forever, re-downloading every sibling on each pass.\n        while not progress.tasks[progress_task].finished:\n            # Stream slots plus finishing seats worth of workers (see\n            # _item_workers): the slot ledger, not this pool, is what caps the\n            # streams in flight.\n            workers = self._item_workers()\n            COLLECTION_GAUGE.limit(workers)\n            with futures.ThreadPoolExecutor(max_workers=workers) as executor:\n                # Dispatch all download tasks to worker threads\n                download_futures: list[futures.Future] = [\n                    executor.submit(\n                        self._item_gauged,\n                        media=item_media,\n                        file_template=file_name_relative,\n                        quality_audio=quality_audio,\n                        quality_video=quality_video,\n                        download_delay=download_delay,\n                        is_parent_album=is_album,\n                        list_position=count + 1,\n                        list_total=list_total,\n                        event_stop=event_stop,\n                    )\n                    for count, item_media in enumerate(items)\n                ]\n\n                # Process download results\n                result_paths = self._process_download_futures(\n                    download_futures, progress, progress_task, progress_stdout\n                )\n\n                # Check for abort signal\n                if self.event_abort.is_set() or (event_stop and event_stop.is_set()):\n                    return result_paths\n"
+NEW = "        # Submit bounded batches rather than allocating a Future for every\n        # entry in a very large playlist. The existing stream/finish limits\n        # and the existing result collector are unchanged. Each item is\n        # scheduled once, in list order, and the next batch is never submitted\n        # after a stop. The batch barrier is intentional: a bounded, conservative\n        # memory optimization, not an increase in network throughput.\n        if progress.tasks[progress_task].finished:\n            return result_paths\n        workers = self._item_workers()\n        COLLECTION_GAUGE.limit(workers)\n        window = max(1, workers * 4)\n        with futures.ThreadPoolExecutor(max_workers=workers) as executor:\n            for offset in range(0, len(items), window):\n                if self.event_abort.is_set() or (event_stop and event_stop.is_set()):\n                    break\n                download_futures = [\n                    executor.submit(\n                        self._item_gauged,\n                        media=items[index],\n                        file_template=file_name_relative,\n                        quality_audio=quality_audio,\n                        quality_video=quality_video,\n                        download_delay=download_delay,\n                        is_parent_album=is_album,\n                        list_position=index + 1,\n                        list_total=list_total,\n                        event_stop=event_stop,\n                    )\n                    for index in range(offset, min(offset + window, len(items)))\n                ]\n                result_paths.extend(\n                    self._process_download_futures(\n                        download_futures, progress, progress_task, progress_stdout\n                    )\n                )\n                # Release references to completed futures before the next batch.\n                del download_futures\n                if self.event_abort.is_set() or (event_stop and event_stop.is_set()):\n                    break"
+
+root = Path(sys.argv[1])
+target = root / "waves/download.py"
+assert 'version = "0.2.9"' in (root / "pyproject.toml").read_text()
+original = target.read_text(encoding="utf-8")
+assert original.count(OLD) == 1, "Source mismatch; refusing to patch"
+updated = original.replace(OLD, NEW, 1)
+ast.parse(updated, filename=str(target))
+target.write_text(updated, encoding="utf-8")
+print("PASS: bounded collection submission; original per-item, network and FLAC code preserved")
+updater = root / "waves/waves_ui/updater.py"
+source = updater.read_text(encoding="utf-8")
+old_repo = 'REPO = "iamprivacy/Waves"'
+assert source.count(old_repo) == 1, "Unexpected updater source"
+source = source.replace(old_repo, 'REPO = ""', 1)
+ast.parse(source, filename=str(updater))
+updater.write_text(source, encoding="utf-8")
+print("PASS: official updater disabled for Custom only")
