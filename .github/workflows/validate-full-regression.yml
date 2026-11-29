@@ -109,7 +109,11 @@ jobs:
       - name: Install and verify FFmpeg for real audio fixture tests
         run: |
           set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
           command -v ffmpeg >/dev/null
+          command -v ffprobe >/dev/null
           ffmpeg -version >/dev/null
           command -v ffmpeg
           ffmpeg -version
