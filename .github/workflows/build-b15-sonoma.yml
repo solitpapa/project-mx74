@@ -159,6 +159,24 @@ jobs:
           cp ../patches/test_custom_build9.py tests/test_custom_build9.py
           cp ../patches/test_custom_build10.py tests/test_custom_build10.py
           cp ../patches/test_custom_build15.py tests/test_custom_build15.py
+          # Keep the B14 test source intact; adapt only B15's copy to its version
+          # and delegate geometry, and assert real full candidate text in Main.qml.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_custom_build10.py")
+          s = p.read_text()
+          edits = [
+              ('Waves Custom · Build 14', 'Waves Custom · Build 15'),
+              ('v0.2.10 CUSTOM · BUILD 14', 'v0.2.10 CUSTOM · BUILD 15'),
+              ('10 * 110 - 120', '10 * 152 - 120'),
+              ('candidate = dict(source, id="100000107", album="Synthetic release")', 'candidate = dict(source, id="100000107", album="Synthetic release", artist="Artist Zeta, Guest Epsilon", title="Fixture Four (Original Mix)")'),
+              ('    click(candidates[0])\n    assert bridge.approved', '    labels = []\n    def visit_labels(item):\n        if item.objectName() == "customReplacementCandidateCredits":\n            labels.append(item.property("text"))\n        for child in item.childItems():\n            visit_labels(child)\n    visit_labels(content)\n    assert "Artist Zeta, Guest Epsilon — Fixture Four (Original Mix)" in labels\n    click(candidates[0])\n    assert bridge.approved'),
+          ]
+          for old, new in edits:
+              assert old in s, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
           # Custom recovery intentionally adds one file to factory reset's wipe list.
           # Keep the exact upstream assertion and extend its expected set by that file.
           python - <<'PY'
