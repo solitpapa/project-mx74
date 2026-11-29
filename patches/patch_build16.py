@@ -148,6 +148,7 @@ edit(b, '''                    if not source["title"] or not source["artist"] or
                         if prior:
                             output.append({"source": source, "candidate": prior, "approved": True,
                                            "manualOverride": bool(prior_record.get("manual")),
+                                           "reviewKind": "auto",
                                            "note": _replacement.manual_note(source, prior)})
                         else:
                             output.append({"source": source, "candidate": {}, "note": "Insufficient source metadata; use manual search or link"})
@@ -190,6 +191,7 @@ edit(b, '''                        ordered = sorted(candidates.values(), key=lam
                             output.append({"source": source, "candidate": candidate,
                                            "approved": chosen,
                                            "manualOverride": override,
+                                           "reviewKind": "manual" if manual else "auto",
                                            "blocked": cid in blocked,
                                            "note": note})''')
 edit(b, '''        self._replacement_review = {
@@ -200,14 +202,16 @@ edit(b, '''        self._replacement_review = {
             review.get("qid") == qid and review.get("scope") == (account, playlist)) else {}
         # Keep the latest result set per source plus its saved choice. Retain
         # other sources, and never invalidate a cached page or detail on navigation.
-        returned = {r["source"]["id"] for r in rows if r["candidate"]}
+        returned = {(r["source"]["id"], r.get("reviewKind", "auto"))
+                    for r in rows if r["candidate"]}
         selected = _replacement.get(self._replacement_path(), account, playlist)
-        merged = {k: v for k, v in merged.items() if k[0] not in returned or
+        merged = {k: v for k, v in merged.items()
+                  if (k[0], v.get("reviewKind", "auto")) not in returned or
                   selected.get(k[0], {}).get("candidate", {}).get("id") == k[1]}
         for r in rows:
             if r["candidate"]:
                 merged[(r["source"]["id"], r["candidate"]["id"])] = r
-        # At most the latest bounded result set plus one saved choice per source.
+        # At most one bounded set per mode plus one saved choice per source.
         self._replacement_review = {"qid": qid, "scope": (account, playlist), "rows": merged}''')
 edit(b, '''        self._replacement_review = {}
 
