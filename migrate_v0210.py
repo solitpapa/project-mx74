@@ -177,7 +177,7 @@ edit("waves/waves_ui/backend.py", "                    logger.info(\"Replacement
 # is cold, partial, or invalidated. Running/preparing/queued remain guarded.
 edit("waves/waves_ui/qml/Main.qml",
      '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && owned && ownGateKind !== "" && mediaId !== ""',
-     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && (owned || (ownGateKind === "playlist" && liveSt === "done")) && ownGateKind !== "" && mediaId !== ""')
+     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && owned && ownGateKind !== "" && mediaId !== ""\n            || (ownGateKind === "playlist" && liveSt === "done" && mediaId !== "")')
 # The existing playlist download engine enumerates .tracks/.items on each job;
 # no additional polling, requests, or restart are needed. Do not cache those
 # results for a new job or relax the active-job duplicate guard.
