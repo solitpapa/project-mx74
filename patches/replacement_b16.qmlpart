@@ -265,11 +265,11 @@
             var out = []
             for (var i = 0; i < allSources.length; ++i) {
                 var s = allSources[i], key = "id:" + s.id
-                var isApproved = !!approvedBySource[key]
-                if (filter === "approved" && !isApproved || filter === "unresolved" && isApproved) continue
-                var st = trackStates[key]
-                var row = isApproved ? approvedRows[key] : (st && st.rows.length ? st.rows[0] : null)
-                out.push(row || {source: s, candidate: {}, note: "Not searched — open track to review"})
+                if (filter !== "all") {
+                    var isApproved = !!approvedBySource[key]
+                    if (filter === "approved" && !isApproved || filter === "unresolved" && isApproved) continue
+                }
+                out.push({source: s, candidate: {}, note: "Not searched — open track to review"})
             }
             return out
         }
@@ -332,7 +332,7 @@
             RowLayout {
                 visible: detailOpen; Layout.fillWidth: true
                 SpecBtn { objectName: "customReplacementAutoMode"; label: "AUTO SEARCH"; primary: searchMode === "auto"; enabled: !searchBusy; onClicked: searchMode = "auto" }
-                SpecBtn { objectName: "customReplacementManualMode"; label: "MANUAL SEARCH"; primary: searchMode === "manual"; enabled: !searchBusy; onClicked: { searchMode = "manual"; manualQuery.forceActiveFocus() } }
+                SpecBtn { objectName: "customReplacementManualMode"; label: "MANUAL SEARCH"; primary: searchMode === "manual"; enabled: !searchBusy; onClicked: { if (searchMode === "link") manualQuery.text = detailSource.title + " " + detailSource.artist; searchMode = "manual"; manualQuery.forceActiveFocus() } }
                 SpecBtn { objectName: "customReplacementLinkMode"; label: "TIDAL LINK"; primary: searchMode === "link"; enabled: !searchBusy; onClicked: { if (searchMode !== "link") manualQuery.text = ""; searchMode = "link"; manualQuery.forceActiveFocus() } }
                 Item { Layout.fillWidth: true }
             }
@@ -397,6 +397,15 @@
             id: replacementDelegate
             Rectangle {
                 required property var modelData
+                // Keep the all-tracks model stable while approval or detail
+                // results change. Only bindings on this delegate update.
+                readonly property var shownRow: {
+                    if (ListView.view === detailList) return modelData
+                    var key = "id:" + modelData.source.id
+                    var chosen = replacementDialog.approvedRows[key]
+                    var state = replacementDialog.trackStates[key]
+                    return chosen || (state && state.rows.length ? state.rows[0] : modelData)
+                }
                 width: ListView.view.width
                 height: 146
                 radius: 8; color: root.surface2
@@ -407,33 +416,33 @@
                         Layout.fillWidth: true
                         Text {
                             Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
-                            text: modelData.source.artist + " — " + modelData.source.title
+                            text: shownRow.source.artist + " — " + shownRow.source.title
                             ToolTip.visible: originalHover.hovered && truncated
                             ToolTip.text: text
                             HoverHandler { id: originalHover }
                         }
                         Text {
                             Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
-                            text: "Original " + modelData.source.id + " · " + modelData.source.duration + " s"
+                            text: "Original " + modelData.source.id + " · " + shownRow.source.duration + " s"
                         }
                         Text {
                             Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
                             objectName: "customReplacementCandidateCredits"
-                            text: modelData.candidate.id ? modelData.candidate.artist + " — " + modelData.candidate.title : "No candidate"
+                            text: shownRow.candidate.id ? shownRow.candidate.artist + " — " + shownRow.candidate.title : "No candidate"
                             ToolTip.visible: candidateHover.hovered && truncated
                             ToolTip.text: text
                             HoverHandler { id: candidateHover }
                         }
                         Text {
                             Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
-                            text: modelData.candidate.id ? "Candidate " + modelData.candidate.id + " · " + modelData.candidate.duration + " s · " + modelData.candidate.album : ""
+                            text: shownRow.candidate.id ? "Candidate " + shownRow.candidate.id + " · " + shownRow.candidate.duration + " s · " + shownRow.candidate.album : ""
                             ToolTip.visible: candidateInfoHover.hovered && truncated
                             ToolTip.text: text
                             HoverHandler { id: candidateInfoHover }
                         }
                         Text {
                             Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
-                            text: modelData.note
+                            text: shownRow.note
                             ToolTip.visible: noteHover.hovered && truncated
                             ToolTip.text: text
                             HoverHandler { id: noteHover }
@@ -450,15 +459,15 @@
                     SpecBtn {
                         objectName: "customApproveCandidate"
                         property string sourceId: modelData.source.id
-                        property string candidateId: modelData.candidate.id || ""
+                        property string candidateId: shownRow.candidate.id || ""
                         property bool approvedNow: replacementDialog.isCandidateApproved(sourceId, candidateId)
-                        visible: !!candidateId && (replacementDialog.detailOpen || !modelData.manualOverride || approvedNow)
-                        enabled: !replacementDialog.searchBusy && (approvedNow || !modelData.blocked)
-                        Layout.preferredWidth: modelData.manualOverride && !approvedNow ? 150 : 100
+                        visible: !!candidateId && (replacementDialog.detailOpen || !shownRow.manualOverride || approvedNow)
+                        enabled: !replacementDialog.searchBusy && (approvedNow || !shownRow.blocked)
+                        Layout.preferredWidth: shownRow.manualOverride && !approvedNow ? 150 : 100
                         primary: !approvedNow
                         danger: approvedNow
-                        label: approvedNow ? "REVOKE" : (modelData.manualOverride ? "APPROVE MANUALLY" : "APPROVE")
-                        onClicked: replacementDialog.setCandidateApproval(sourceId, candidateId, !approvedNow, !!modelData.manualOverride, modelData)
+                        label: approvedNow ? "REVOKE" : (shownRow.manualOverride ? "APPROVE MANUALLY" : "APPROVE")
+                        onClicked: replacementDialog.setCandidateApproval(sourceId, candidateId, !approvedNow, !!shownRow.manualOverride, shownRow)
                     }
                 }
             }
