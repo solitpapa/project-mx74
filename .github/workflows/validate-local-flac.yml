@@ -1,0 +1,47 @@
+name: Validate local FLAC integration (offline)
+on:
+  workflow_dispatch:
+  push:
+    branches: [qobuz-authorized-integration]
+    paths:
+      - '.github/workflows/validate-local-flac.yml'
+      - 'patches/authorized_flac_export.py'
+      - 'patches/test_authorized_flac_export.py'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install local test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends flac ffmpeg
+          python -m pip install --only-binary=:all: mutagen==1.48.1
+      - name: Run matching independent fixture suites
+        run: |
+          set -euo pipefail
+          for run in 1 2; do
+            python -m unittest discover -s patches -p test_authorized_flac_export.py -v 2>&1 | tee "local-tests-$run.log"
+            grep -q '^Ran 9 tests' "local-tests-$run.log"
+            grep -qx 'OK' "local-tests-$run.log"
+            grep '^test_' "local-tests-$run.log" | sort > "local-cases-$run.txt"
+            test "$(wc -l < "local-cases-$run.txt")" -eq 9
+          done
+          cmp local-cases-1.txt local-cases-2.txt
+      - name: Upload fixture test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-flac-test-evidence
+          path: local-tests-*.log
+          if-no-files-found: warn
+          retention-days: 7
