@@ -85,7 +85,7 @@ edit("waves/waves_ui/qml/Main.qml",
      '            if (root.libraryCategory === "history") root.libLoadingMore = true\n            if (offset === 0)')
 edit("waves/waves_ui/qml/Main.qml",
      '                root.appendPlain(libHistoryModel, items.filter(function(it) { return !have[it.id] }))',
-     '                var additions = items.filter(function(it) { return !have[it.id] })\n                if (additions.length) {\n                    root.historyPendingRows = additions\n                    historyPageCommit.start()\n                    return\n                }')
+     '                var additions = items.filter(function(it) { return !have[it.id] })\n                if (additions.length) {\n                    root.historyPendingRows = additions\n                    root.historyPendingMore = more\n                    root.libCatHasMore["history"] = true\n                    historyPageCommit.start()\n                    return\n                }')
 edit("waves/waves_ui/qml/Main.qml",
      '            root.historyReady = true\n            // A layout or scroll event',
      '            root.historyReady = true\n            if (root.libraryCategory === "history") root.libLoadingMore = false\n            // A layout or scroll event')
@@ -96,6 +96,7 @@ edit("waves/waves_ui/qml/Main.qml",
      '    property bool historyReady: false\n',
      '''    property bool historyReady: false
     property var historyPendingRows: []
+    property bool historyPendingMore: false
     Timer {
         id: historyPageCommit
         interval: 16
@@ -109,6 +110,8 @@ edit("waves/waves_ui/qml/Main.qml",
             }
             if (!root.historyPendingRows.length) {
                 stop()
+                // Publish end-of-list only after ALL rows of the page exist.
+                root.libCatHasMore["history"] = root.historyPendingMore
                 root.historyReady = true
                 if (root.libraryCategory === "history") root.libLoadingMore = false
                 Qt.callLater(function() {
@@ -124,6 +127,7 @@ edit("waves/waves_ui/qml/Main.qml",
         if (offset === 0) {
             historyPageCommit.stop()
             historyPendingRows = []
+            historyPendingMore = false
         }
         waves.loadHistory(offset, historyKind, historyOldest, limit || 0, historyQuery.trim())
     }''')
