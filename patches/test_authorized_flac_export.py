@@ -40,7 +40,8 @@ class LocalExportTests(unittest.TestCase):
     def test_exact_bytes_tags_quality_flat_path(self):
         out = self.export()
         p = Path(out["path"])
-        self.assertEqual(p.parent, self.dest / "Playlist")
+        self.assertEqual(p.parent, (self.dest / "Playlist").resolve(strict=True))
+        self.assertTrue(p.parent.samefile(self.dest / "Playlist"))
         self.assertEqual(p.name, "Artist A, Artist B - TrackTitle.flac")
         self.assertEqual(digest(p), digest(self.source))
         a = FLAC(p)
