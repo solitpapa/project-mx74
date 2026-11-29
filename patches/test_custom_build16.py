@@ -177,3 +177,27 @@ def test_manual_choice_survives_auto_refresh_on_same_track(tmp_path, monkeypatch
     run(b, emitted, 9, 0)
     assert backend.WavesBridge.approveManualReplacement(b, 9, "101", "201", True)
     assert backend.WavesBridge.approveReplacement(b, 9, "101", "202", True)
+
+
+def test_invalid_manual_url_never_contacts_arbitrary_host(tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        pytest.fail("Invalid URL must not make any catalogue request")
+    b, emitted, _, _ = bridge_fixture(tmp_path, monkeypatch, [source()],
+                                      SimpleNamespace(track=fail, search=fail))
+    rows = run(b, emitted, 9, 0, "101", "https://tidal.com.evil.example/track/201")
+    assert len(rows) == 1
+    assert not rows[0]["candidate"]
+    assert "Invalid official TIDAL track link" in rows[0]["note"]
+
+def test_manual_metadata_lookup_works_with_incomplete_original(tmp_path, monkeypatch):
+    s, c = dict(source(), duration=0, artist=""), candidate()
+    calls = []
+    def track(tid):
+        calls.append(tid)
+        return c
+    b, emitted, _, _ = bridge_fixture(tmp_path, monkeypatch, [s], SimpleNamespace(track=track))
+    rows = run(b, emitted, 9, 0, "101", "201")
+    assert calls == ["201"]
+    assert rows[0]["candidate"] == c and rows[0]["manualOverride"]
+    assert backend.WavesBridge.approveManualReplacement(b, 9, "101", "201", True)
+    assert repl.get(tmp_path / repl.NAME, "account", "playlist")["101"]["candidate"] == c
