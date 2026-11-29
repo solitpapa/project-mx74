@@ -1,0 +1,237 @@
+name: Full B14 regression only (macOS ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [qobuz-authorized-integration]
+    paths:
+      - '.github/workflows/validate-full-regression.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: waves-custom-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Validate Waves v0.2.10 B14 without packaging
+    if: github.ref == 'refs/heads/qobuz-authorized-integration'
+    runs-on: macos-15
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      POETRY_NO_INTERACTION: '1'
+      POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - name: Check out patch repository without persisting credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify native Apple Silicon and available build tools
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          test "$(uname -m)" = 'arm64'
+          xcode-select -p
+          xcrun --find clang
+          command -v make
+
+      - name: Use official Python 3.13 (arm64)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          architecture: 'arm64'
+
+      - name: Install Poetry without Homebrew
+        run: |
+          set -euo pipefail
+          python -m pip install 'poetry==2.2.1'
+          poetry --version
+
+      - name: Download exact upstream bases and selectively migrate to 0.2.10
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-checkout https://github.com/iamprivacy/Waves.git waves-src
+          git -C waves-src checkout --detach 742f8efd7b7903533a73ffa6eb85bf5ae4241c68
+          python migrate_v0210.py waves-src
+          python patches/harden_ffmpeg.py waves-src
+          python patches/test_ffmpeg_signature_gate.py waves-src
+          sha="$(git -C waves-src rev-parse HEAD)"
+          test "$sha" = 'f61f617013e21ff4f3a1070d78b3953790fdfc94'
+          printf '%s\n' "$sha" > UPSTREAM_COMMIT.txt
+
+      - name: Run isolated naming and queue regression tests
+        run: |
+          set -euo pipefail
+          python patches/verify_patch.py waves-src
+          python patches/verify_queue.py waves-src
+
+      - name: Apply audited dependency versions
+        run: python patches/remediate_dependencies.py waves-src
+
+      - name: Install locked Waves dependencies
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          poetry env use "$(command -v python)"
+          # Install locked dependencies, not stale project distribution metadata.
+          # Run Waves directly from its corresponding source tree.
+          poetry lock
+          poetry check --lock
+          poetry install --all-extras --with dev --no-root --no-interaction
+          poetry run python -c 'import platform,sys; assert platform.machine()=="arm64"; assert sys.version_info[:2]==(3,13)'
+
+      - name: Install hash-pinned Qt security update (macOS 15+)
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          poetry run python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r ../requirements-qt-macos.txt
+          poetry run python -c 'import PySide6; from PySide6.QtCore import QTimer, qVersion; assert PySide6.__version__==qVersion()=="6.11.3"'
+          poetry run python -m pip check
+
+      - name: Fail on known vulnerable Python distributions
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/audit-venv"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip install --only-binary=:all: 'pip-audit==2.10.1'
+          site="$(poetry run python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip_audit --strict --path "$site"
+
+      - name: Install and verify FFmpeg for real audio fixture tests
+        run: |
+          set -euo pipefail
+          command -v ffmpeg >/dev/null
+          ffmpeg -version >/dev/null
+          command -v ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Run upstream and custom offline regression suite
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          cp ../patches/test_custom_stability.py tests/test_custom_stability.py
+          cp ../patches/test_custom_lyrics_cache.py tests/test_custom_lyrics_cache.py
+          cp ../patches/test_custom_recovery.py tests/test_custom_recovery.py
+          cp ../patches/test_custom_efficiency.py tests/test_custom_efficiency.py
+          cp ../patches/test_custom_crash_stability.py tests/test_custom_crash_stability.py
+          cp ../patches/test_custom_build6.py tests/test_custom_build6.py
+          cp ../patches/test_custom_build7.py tests/test_custom_build7.py
+          cp ../patches/test_custom_build8.py tests/test_custom_build8.py
+          cp ../patches/test_custom_build9.py tests/test_custom_build9.py
+          cp ../patches/test_custom_build10.py tests/test_custom_build10.py
+          # Custom recovery intentionally adds one file to factory reset's wipe list.
+          # Keep the exact upstream assertion and extend its expected set by that file.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_db.py")
+          s = p.read_text()
+          old = "    assert set(_FACTORY_WIPE_FILES) == by_hand"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, '    by_hand.add("custom_playlist_recovery.json")\n    by_hand.add("custom_replacements.json")\n' + old, 1))
+          PY
+          # The custom queue adds source text before qBody; locate the actual
+          # Loader declaration instead of an arbitrary 12000-character window.
+          # Preserve every original assertion, including the loader activation.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_frontend_audit_fixes.py")
+          s = p.read_text()
+          old = '    body = MAIN[i : i + 12000]'
+          new = ('    qbody = MAIN.index("id: qBody", i)\n'
+                 '    assert qbody < MAIN.index("id: activeRect", qbody)\n'
+                 '    body = MAIN[i : MAIN.index("id: activeRect", qbody)]')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          # Exercise both notification capabilities instead of skipping the
+          # intentionally absent section; preserve all supported-case assertions.
+          # For control characters test the actual final path even when the
+          # component sanitizer already removed the character before OS sanitizing.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_settings_tile_grid.py")
+          s = p.read_text()
+          old = 'def test_notifications_master_rides_beside_the_title(schema):'
+          new = 'def test_notifications_master_rides_beside_the_title(schema, request):'
+          assert s.count(old) == 1
+          s = s.replace(old, new, 1)
+          old = '    if notify is None:\n        pytest.skip("no banner support, no Notifications section")'
+          new = ('    supports_banner = request.node.callspec.params["schema"]\n'
+                 '    assert (notify is not None) == supports_banner\n'
+                 '    if not supports_banner:\n'
+                 '        assert not [f for section in schema for f in section["fields"] if f.get("master")]\n'
+                 '        return')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          p = Path("tests/test_merge_destination_sanitized.py")
+          s = p.read_text()
+          old = '    if _same(plain.parent, written.parent):\n        pytest.skip("path_file_sanitize leaves this folder unchanged on this platform")'
+          new = ('    assert chr(0) not in str(written)\n'
+                 '    if _same(plain.parent, written.parent):\n'
+                 '        assert chr(0) not in str(plain), "component sanitizer must already remove NUL"')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          # Keep the actual scrolling, exact count and <100ms event-loop checks.
+          # Wait on async page completion, not a fixed 120ms runner assumption.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_download_history_scenario.py")
+          s = p.read_text()
+          old = "    for _ in range(total // 50 + 5):\n        if not q(\"libCatHasMore['history']\"):\n            break\n        q(\"libHistoryList.positionViewAtEnd()\")\n        worst_page = max(worst_page, pump(120))"
+          new = "    deadline = time.monotonic() + 30\n    for _ in range(total // 50 + 5):\n        if not q(\"libCatHasMore['history']\"):\n            break\n        before = q(\"libHistoryModel.count\")\n        q(\"libHistoryList.positionViewAtEnd()\")\n        page_deadline = min(deadline, time.monotonic() + 1.5)\n        while time.monotonic() < page_deadline:\n            worst_page = max(worst_page, pump(20))\n            if q(\"libHistoryModel.count\") > before and not q(\"libLoadingMore\"):\n                break\n            if not q(\"libCatHasMore['history']\"):\n                break\n        if q(\"libHistoryModel.count\") == before and q(\"libCatHasMore['history']\"):\n            check(False, f\"history pagination made no progress from {before} rows within 1.5s\")\n            break\n        if time.monotonic() >= deadline:\n            check(False, \"history pagination exceeded the 30s scenario budget\")\n            break\n    ids = q(\"Array.from({length: libHistoryModel.count}, function(_, i) { return libHistoryModel.get(i).id })\")\n    check(len(set(ids)) == total, \"history pagination lost or duplicated entry IDs\")"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -o xfail_strict=true tests/test_package_version.py tests/test_custom_stability.py tests/test_custom_lyrics_cache.py tests/test_custom_recovery.py tests/test_custom_efficiency.py tests/test_custom_crash_stability.py tests/test_custom_build6.py tests/test_custom_build7.py tests/test_custom_build8.py tests/test_custom_build9.py tests/test_custom_build10.py tests/test_qml_loads.py tests/test_qml_bridge_slots.py tests/test_qml_plaintext_guard.py tests/test_missing_tracks_export.py tests/test_manifest_tail.py tests/test_ownership_bridge.py tests/test_ownership_store.py tests/test_db.py tests/test_collection_download_loop.py tests/test_collection_outcome.py tests/test_download_slots.py tests/test_download_queue_serial.py tests/test_queue_streams_started.py tests/test_lyrics_lrclib.py tests/test_lyrics_sidecar_overwrite.py tests/test_http_pool_idle_drop.py tests/test_flac_verify.py tests/test_page_store.py tests/test_page_reuse_caches.py tests/test_factory_reset.py tests/test_signout_stops_the_queue.py tests/test_download_file_operations.py tests/test_audit_download.py tests/test_final_audit_download.py tests/test_delisted_album_naming.py tests/test_artist_id_tag.py tests/test_tag_truths.py tests/test_queue_delta_protocol.py tests/test_queue_repeated_track_state.py tests/test_queue_row_quality.py tests/test_queue_row_state_is_not_resurrected.py tests/test_collection_rollup_ask.py tests/test_rollup_verdict.py tests/test_download_history_scenario.py tests/test_far_rows_and_edge_tilt.py tests/test_logo_eq_levels.py tests/test_logo_eq_pref.py tests/test_nav_my_tidal_pref.py tests/test_primary_album_artist_folders_only.py tests/test_diagnostics_content_marking.py tests/test_diagnostics_redactor.py tests/test_queue_button_chart_history.py tests/test_queue_button_finishing.py tests/test_queue_button_long_batch.py tests/test_queue_row_progress_density.py tests/test_settings_diagnostics_card.py tests/test_settings_sections.py tests/test_settings_tile_grid.py tests/test_frontend_audit_fixes.py tests/test_qml_color_literals.py tests/test_filename_torture.py tests/test_default_template_keeps_legacy_folder.py tests/test_merge_destination_sanitized.py tests/test_merge_member_destination_drift.py tests/test_audit_batch4.py tests/test_cover_round.py tests/test_edition_merge.py tests/test_final_audit_backend.py tests/test_illegal_replacement_map.py --junitxml="$GITHUB_WORKSPACE/test-results.xml" 2>&1 | tee "$GITHUB_WORKSPACE/test-results.log"
+          if grep -Eq "[0-9]+ skipped" "$GITHUB_WORKSPACE/test-results.log"; then exit 1; fi
+
+      - name: Second independent offline verification with fresh pytest process
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -o xfail_strict=true tests/test_package_version.py tests/test_custom_stability.py tests/test_custom_lyrics_cache.py tests/test_custom_recovery.py tests/test_custom_efficiency.py tests/test_custom_crash_stability.py tests/test_custom_build6.py tests/test_custom_build7.py tests/test_custom_build8.py tests/test_custom_build9.py tests/test_custom_build10.py tests/test_qml_loads.py tests/test_qml_bridge_slots.py tests/test_qml_plaintext_guard.py tests/test_missing_tracks_export.py tests/test_manifest_tail.py tests/test_ownership_bridge.py tests/test_ownership_store.py tests/test_db.py tests/test_collection_download_loop.py tests/test_collection_outcome.py tests/test_download_slots.py tests/test_download_queue_serial.py tests/test_queue_streams_started.py tests/test_lyrics_lrclib.py tests/test_lyrics_sidecar_overwrite.py tests/test_http_pool_idle_drop.py tests/test_flac_verify.py tests/test_page_store.py tests/test_page_reuse_caches.py tests/test_factory_reset.py tests/test_signout_stops_the_queue.py tests/test_download_file_operations.py tests/test_audit_download.py tests/test_final_audit_download.py tests/test_delisted_album_naming.py tests/test_artist_id_tag.py tests/test_tag_truths.py tests/test_queue_delta_protocol.py tests/test_queue_repeated_track_state.py tests/test_queue_row_quality.py tests/test_queue_row_state_is_not_resurrected.py tests/test_collection_rollup_ask.py tests/test_rollup_verdict.py tests/test_download_history_scenario.py tests/test_far_rows_and_edge_tilt.py tests/test_logo_eq_levels.py tests/test_logo_eq_pref.py tests/test_nav_my_tidal_pref.py tests/test_primary_album_artist_folders_only.py tests/test_diagnostics_content_marking.py tests/test_diagnostics_redactor.py tests/test_queue_button_chart_history.py tests/test_queue_button_finishing.py tests/test_queue_button_long_batch.py tests/test_queue_row_progress_density.py tests/test_settings_diagnostics_card.py tests/test_settings_sections.py tests/test_settings_tile_grid.py tests/test_frontend_audit_fixes.py tests/test_qml_color_literals.py tests/test_filename_torture.py tests/test_default_template_keeps_legacy_folder.py tests/test_merge_destination_sanitized.py tests/test_merge_member_destination_drift.py tests/test_audit_batch4.py tests/test_cover_round.py tests/test_edition_merge.py tests/test_final_audit_backend.py tests/test_illegal_replacement_map.py --junitxml="$GITHUB_WORKSPACE/test-results-second.xml" 2>&1 | tee "$GITHUB_WORKSPACE/test-results-second.log"
+          if grep -Eq "[0-9]+ skipped" "$GITHUB_WORKSPACE/test-results-second.log"; then exit 1; fi
+
+      - name: Enforce full matching regression suites
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          def verified(path):
+              root = ET.parse(path).getroot()
+              cases = list(root.iter("testcase"))
+              assert len(cases) >= 1208, (path, len(cases))
+              for case in cases:
+                  assert not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")), (path, case.attrib)
+              return Counter((case.get("classname"), case.get("name")) for case in cases)
+          first = verified("test-results.xml")
+          second = verified("test-results-second.xml")
+          assert first == second, "Regression suites differ"
+          print(f"PASS: {sum(first.values())} identical test cases per run; zero errors, failures or skips")
+          PY
+
+      - name: Preserve regression results without distributing an incomplete build
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: B14-regression-evidence
+          path: |
+            test-results.xml
+            test-results-second.xml
+            test-results.log
+            test-results-second.log
+            waves-src/poetry.lock
+          retention-days: 7
+          if-no-files-found: warn
