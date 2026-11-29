@@ -9,6 +9,8 @@ on:
       - 'patches/patch_b17_companion.py'
       - 'patches/patch_b17_settings.py'
       - 'patches/test_b17_companion.py'
+      - 'patches/patch_b17_web_library.py'
+      - 'patches/test_b17_web_library.py'
 
 permissions:
   contents: read
@@ -197,6 +199,7 @@ jobs:
           cp ../patches/test_b17_companion.py tests/test_b17_companion.py
           python ../patches/patch_b17_companion.py .
           python ../patches/patch_b17_settings.py .
+          python ../patches/patch_b17_web_library.py .
           # Custom recovery intentionally adds one file to factory reset's wipe list.
           # Keep the exact upstream assertion and extend its expected set by that file.
           python - <<'PY'
@@ -293,12 +296,21 @@ jobs:
           print(f"PASS: {sum(first.values())} identical test cases per run; zero errors, failures or skips")
           PY
 
+      - name: Verify native Qobuz browser offline with system WebKit
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          QT_QPA_PLATFORM=cocoa poetry run python ../patches/test_b17_web_library.py waves/waves_ui/qml/QobuzWebLibrary.qml 2>&1 | tee "$GITHUB_WORKSPACE/webview-smoke.log"
+
       - name: Build original standalone macOS app using Nuitka
         working-directory: waves-src
         run: |
           set -euo pipefail
           WAVES_MACOS_MIN=14.0 make gui-waves 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           test -d dist/waves.app
+          test -n "$(find dist/waves.app -name 'QobuzWebLibrary.qml' -print -quit)"
+          test -n "$(find dist/waves.app -path '*/QtWebView/qmldir' -print -quit)"
+          test -n "$(find dist/waves.app -iname '*webview*darwin*' -print -quit)"
 
       - name: Rebrand the separate copy and sign ad hoc
         run: |
@@ -326,7 +338,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$verify_dir/Waves Custom.app"
           rm -rf "$verify_dir"
           cp UPSTREAM_COMMIT.txt output/
-          printf '%s\n' 'Pinned author v0.2.11 and verified B16 TIDAL regression. B17 PREVIEW includes local FLAC import, separate local settings, and launch of an already-installed Qobuz-DL-GUI. No in-app online Qobuz access, no companion configuration changes. macOS 14+ (static Mach-O floor check; runtime CI on macOS 15) ARM64; ad hoc signed, not Apple notarized. Offline regression only.' > output/BUILD_NOTES.md
+          printf '%s\n' 'Pinned author v0.2.11 and verified B16 TIDAL regression. B17 PREVIEW includes local FLAC import, separate local settings, and launch of an already-installed Qobuz-DL-GUI. Adds a same-process official Qobuz webplayer window for browsing the signed-in library; no native online sync or downloader integration, no companion configuration changes. Native browser rendering tested on synthetic local HTML only. macOS 14+ (static Mach-O floor check; runtime CI on macOS 15) ARM64; ad hoc signed, not Apple notarized. Offline regression only.' > output/BUILD_NOTES.md
 
       - name: Include corresponding modified sources (AGPL)
         run: |
@@ -461,6 +473,7 @@ jobs:
             test-results-second.xml
             test-results.log
             test-results-second.log
+            webview-smoke.log
             output/SHA256SUMS.txt
             output/TECHNICAL_VALIDATION.txt
             output/SONOMA_FLOOR.txt
