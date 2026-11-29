@@ -12,7 +12,9 @@ root = Path(sys.argv[1])
 path = root / "pyproject.toml"
 source = path.read_text(encoding="utf-8")
 parsed = tomllib.loads(source)
-assert parsed["project"]["version"] == "0.2.10"
+expected = sys.argv[2] if len(sys.argv) > 2 else "0.2.10"
+assert expected in ("0.2.10", "0.2.11")
+assert parsed["project"]["version"] == expected
 pins = {}
 for line in Path(__file__).with_name("security_dependency_constraints.txt").read_text().splitlines():
     line = line.strip()
