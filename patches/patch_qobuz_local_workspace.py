@@ -116,6 +116,7 @@ edit(qml, "ApplicationWindow {\n    id: root\n", '''ApplicationWindow {
                     onClicked: qobuzPickFiles.open()
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: qobuzLocalPopup.files.length + " selected"
                     color: root.textLo
                 }
