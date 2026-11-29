@@ -52,6 +52,7 @@ def manual_note(source, candidate):
     si, ci = norm(source.get("isrc")), norm(candidate.get("isrc"))
     notes.append("ISRC differs" if si and ci and si != ci else
                  "ISRC agrees" if si and si == ci else "ISRC unconfirmed")
+    notes.append(f"{manual_score(source, candidate)}/100 metadata similarity")
     return " | ".join(notes)
 
 def approval_valid(approval, fresh=None):
@@ -197,10 +198,16 @@ edit(b, '''        self._replacement_review = {
         }''', '''        review = getattr(self, "_replacement_review", {})
         merged = dict(review.get("rows", {})) if (
             review.get("qid") == qid and review.get("scope") == (account, playlist)) else {}
+        # Keep the latest result set per source plus its saved choice. Retain
+        # other sources, and never invalidate a cached page or detail on navigation.
+        returned = {r["source"]["id"] for r in rows if r["candidate"]}
+        selected = _replacement.get(self._replacement_path(), account, playlist)
+        merged = {k: v for k, v in merged.items() if k[0] not in returned or
+                  selected.get(k[0], {}).get("candidate", {}).get("id") == k[1]}
         for r in rows:
             if r["candidate"]:
                 merged[(r["source"]["id"], r["candidate"]["id"])] = r
-        # Bounded by actual displayed candidates. No catalogue refresh on navigation.
+        # At most the latest bounded result set plus one saved choice per source.
         self._replacement_review = {"qid": qid, "scope": (account, playlist), "rows": merged}''')
 edit(b, '''        self._replacement_review = {}
 
