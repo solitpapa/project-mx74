@@ -1,0 +1,61 @@
+name: Validate security dependency remediation (macOS ARM64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [qobuz-authorized-integration]
+    paths:
+      - '.github/workflows/validate-security.yml'
+      - 'patches/remediate_dependencies.py'
+      - 'patches/security_dependency_constraints.txt'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+      POETRY_NO_INTERACTION: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - name: Reconstruct pinned upstream and resolve security pins
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          git clone --quiet --no-checkout https://github.com/iamprivacy/Waves.git waves-src
+          git -C waves-src checkout --detach f61f617013e21ff4f3a1070d78b3953790fdfc94
+          python patches/remediate_dependencies.py waves-src
+          python -m pip install --only-binary=:all: poetry==2.2.1
+          cd waves-src
+          poetry lock
+          poetry check --lock
+          poetry install --all-extras --with dev --no-root --no-interaction
+          poetry run python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r ../requirements-qt-macos.txt
+          poetry run python -m pip check
+          poetry run python -c 'from importlib.metadata import version; from pathlib import Path; pins=[line.split("==") for line in Path("../patches/security_dependency_constraints.txt").read_text().splitlines() if line and not line.startswith("#")]; assert all(version(k)==v for k,v in pins)'
+      - name: Audit the entire resolved project environment
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/audit-venv"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip install --only-binary=:all: pip-audit==2.10.1
+          cd waves-src
+          site="$(poetry run python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip_audit --strict --path "$site" 2>&1 | tee ../audit.log
+      - name: Preserve resolution and audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dependency-remediation-evidence
+          path: |
+            waves-src/poetry.lock
+            waves-src/pyproject.toml
+            audit.log
+          if-no-files-found: warn
+          retention-days: 7
