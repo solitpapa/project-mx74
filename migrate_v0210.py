@@ -85,10 +85,51 @@ edit("waves/waves_ui/qml/Main.qml",
      '            if (root.libraryCategory === "history") root.libLoadingMore = true\n            if (offset === 0)')
 edit("waves/waves_ui/qml/Main.qml",
      '                root.appendPlain(libHistoryModel, items.filter(function(it) { return !have[it.id] }))',
-     '                var additions = items.filter(function(it) { return !have[it.id] })\n                if (additions.length) libHistoryModel.append(additions)')
+     '                var additions = items.filter(function(it) { return !have[it.id] })\n                if (additions.length) {\n                    root.historyPendingRows = additions\n                    historyPageCommit.start()\n                    return\n                }')
 edit("waves/waves_ui/qml/Main.qml",
      '            root.historyReady = true\n            // A layout or scroll event',
      '            root.historyReady = true\n            if (root.libraryCategory === "history") root.libLoadingMore = false\n            // A layout or scroll event')
+# Pace model updates across separate event-loop turns. Cancel pending rows
+# when the filter/reset requests page zero. The history-specific guard also
+# prevents a navigation away/back from accidentally starting a second page.
+edit("waves/waves_ui/qml/Main.qml",
+     '    property bool historyReady: false\n',
+     '''    property bool historyReady: false
+    property var historyPendingRows: []
+    Timer {
+        id: historyPageCommit
+        interval: 16
+        repeat: true
+        onTriggered: {
+            var pending = root.historyPendingRows
+            if (pending.length) {
+                var chunk = pending.slice(0, 8)
+                root.historyPendingRows = pending.slice(8)
+                libHistoryModel.append(chunk)
+            }
+            if (!root.historyPendingRows.length) {
+                stop()
+                root.historyReady = true
+                if (root.libraryCategory === "history") root.libLoadingMore = false
+                Qt.callLater(function() {
+                    if (root.historyShown) root.libMaybeLoadMore(libHistoryList, "history")
+                })
+            }
+        }
+    }
+''')
+edit("waves/waves_ui/qml/Main.qml",
+     '    function historyLoad(offset, limit) { waves.loadHistory(offset, historyKind, historyOldest, limit || 0, historyQuery.trim()) }',
+     '''    function historyLoad(offset, limit) {
+        if (offset === 0) {
+            historyPageCommit.stop()
+            historyPendingRows = []
+        }
+        waves.loadHistory(offset, historyKind, historyOldest, limit || 0, historyQuery.trim())
+    }''')
+edit("waves/waves_ui/qml/Main.qml",
+     '        if (cat !== root.libraryCategory || !root.libCatHasMore[cat] || root.libLoadingMore) return\n',
+     '        if (cat !== root.libraryCategory || !root.libCatHasMore[cat] || root.libLoadingMore) return\n        if (cat === "history" && (historyPageCommit.running || root.historyPendingRows.length)) return\n')
 # Only history delegates are affected; no catalogue paging changes.
 edit("waves/waves_ui/qml/Main.qml",
      '                    cat: "history"; model: libHistoryModel\n                    delegate: HistoryRow {',
