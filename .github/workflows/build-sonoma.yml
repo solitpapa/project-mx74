@@ -89,12 +89,12 @@ jobs:
           poetry install --all-extras --with dev --no-root --no-interaction
           poetry run python -c 'import platform,sys; assert platform.machine()=="arm64"; assert sys.version_info[:2]==(3,13)'
 
-      - name: Install same audited Qt security update; check actual binary floor
+      - name: Install hash-pinned Qt 6.12.0 candidate; check actual binary floor
         working-directory: waves-src
         run: |
           set -euo pipefail
-          poetry run python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r ../requirements-qt-macos.txt
-          poetry run python -c 'import PySide6; from PySide6.QtCore import QTimer, qVersion; assert PySide6.__version__==qVersion()=="6.11.3"'
+          poetry run python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r ../requirements-qt-sonoma.txt
+          poetry run python -c 'import PySide6; from PySide6.QtCore import QTimer, qVersion; assert PySide6.__version__==qVersion()=="6.12.0"'
           poetry run python -m pip check
 
       - name: Fail on known vulnerable Python distributions
@@ -216,7 +216,7 @@ jobs:
           def verified(path):
               root = ET.parse(path).getroot()
               cases = list(root.iter("testcase"))
-              assert len(cases) >= 1210, (path, len(cases))
+              assert len(cases) >= 1212, (path, len(cases))
               for case in cases:
                   assert not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")), (path, case.attrib)
               return Counter((case.get("classname"), case.get("name")) for case in cases)
