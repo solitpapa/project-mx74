@@ -289,11 +289,11 @@
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true; textFormat: Text.PlainText; color: root.textHi
-                    text: "MISSING " + total + "  ·  APPROVED " + approvedCount + "  ·  UNRESOLVED " + Math.max(0, total-approvedCount)
+                    text: "MISSING " + replacementDialog.total + "  ·  APPROVED " + replacementDialog.approvedCount + "  ·  UNRESOLVED " + Math.max(0, replacementDialog.total-replacementDialog.approvedCount)
                 }
-                SpecBtn { visible: !detailOpen; label: "ALL"; primary: filter === "all"; enabled: !searchBusy; onClicked: filter = "all" }
-                SpecBtn { visible: !detailOpen; label: "UNRESOLVED"; primary: filter === "unresolved"; enabled: !searchBusy; onClicked: filter = "unresolved" }
-                SpecBtn { visible: !detailOpen; label: "APPROVED"; primary: filter === "approved"; enabled: !searchBusy; onClicked: filter = "approved" }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "ALL"; primary: replacementDialog.filter === "all"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "all" }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "UNRESOLVED"; primary: replacementDialog.filter === "unresolved"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "unresolved" }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "APPROVED"; primary: replacementDialog.filter === "approved"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "approved" }
             }
             Text {
                 Layout.fillWidth: true; Layout.preferredHeight: 34; wrapMode: Text.WordWrap
@@ -301,63 +301,63 @@
                 textFormat: Text.PlainText; text: replacementDialog.reviewMessage
             }
             Text {
-                Layout.fillWidth: true; visible: !detailOpen; wrapMode: Text.WordWrap
+                Layout.fillWidth: true; visible: !replacementDialog.detailOpen; wrapMode: Text.WordWrap
                 color: root.textLo; font.family: root.uiFont; textFormat: Text.PlainText
                 text: "Approvals are local to this playlist/account. No edits to TIDAL. Search batches are explicit; navigation uses cached metadata."
             }
             RowLayout {
-                visible: detailOpen; Layout.fillWidth: true
-                SpecBtn { objectName: "customReplacementAllTracks"; label: "ALL TRACKS"; enabled: !searchBusy; onClicked: backToList() }
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
+                SpecBtn { objectName: "customReplacementAllTracks"; label: "ALL TRACKS"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.backToList() }
                 Item { Layout.fillWidth: true }
-                SpecBtn { objectName: "customPreviousTrack"; label: "PREVIOUS TRACK"; enabled: !searchBusy && trackIndex > 0; onClicked: moveTrack(-1) }
-                Text { color: root.textHi; text: (trackIndex+1) + " / " + allSources.length }
-                SpecBtn { objectName: "customNextTrack"; label: "NEXT TRACK"; enabled: !searchBusy && trackIndex >= 0 && trackIndex+1 < allSources.length; onClicked: moveTrack(1) }
+                SpecBtn { objectName: "customPreviousTrack"; label: "PREVIOUS TRACK"; enabled: !replacementDialog.searchBusy && replacementDialog.trackIndex > 0; onClicked: replacementDialog.moveTrack(-1) }
+                Text { textFormat: Text.PlainText; color: root.textHi; text: (replacementDialog.trackIndex+1) + " / " + replacementDialog.allSources.length }
+                SpecBtn { objectName: "customNextTrack"; label: "NEXT TRACK"; enabled: !replacementDialog.searchBusy && replacementDialog.trackIndex >= 0 && replacementDialog.trackIndex+1 < replacementDialog.allSources.length; onClicked: replacementDialog.moveTrack(1) }
             }
             Rectangle {
-                visible: detailOpen; Layout.fillWidth: true; Layout.preferredHeight: 68
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true; Layout.preferredHeight: 68
                 radius: 8; color: root.surface2; border.color: root.border1
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 8; spacing: 2
                     Text { text: "ORIGINAL TRACK"; color: root.textLo; font.pixelSize: 11 }
                     Text {
                         Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
-                        text: (detailSource.artist || "") + " — " + (detailSource.title || "")
+                        text: (replacementDialog.detailSource.artist || "") + " — " + (replacementDialog.detailSource.title || "")
                         ToolTip.visible: detailOriginalHover.hovered && truncated
                         ToolTip.text: text
                         HoverHandler { id: detailOriginalHover }
                     }
-                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo; text: (detailSource.duration || 0) + " s · " + (detailSource.album || "") + " · ID " + (detailSource.id || "") }
+                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo; text: (replacementDialog.detailSource.duration || 0) + " s · " + (replacementDialog.detailSource.album || "") + " · ID " + (replacementDialog.detailSource.id || "") }
                 }
             }
             RowLayout {
-                visible: detailOpen; Layout.fillWidth: true
-                SpecBtn { objectName: "customReplacementAutoMode"; label: "AUTO SEARCH"; primary: searchMode === "auto"; enabled: !searchBusy; onClicked: searchMode = "auto" }
-                SpecBtn { objectName: "customReplacementManualMode"; label: "MANUAL SEARCH"; primary: searchMode === "manual"; enabled: !searchBusy; onClicked: { if (searchMode === "link") manualQuery.text = detailSource.title + " " + detailSource.artist; searchMode = "manual"; manualQuery.forceActiveFocus() } }
-                SpecBtn { objectName: "customReplacementLinkMode"; label: "TIDAL LINK"; primary: searchMode === "link"; enabled: !searchBusy; onClicked: { if (searchMode !== "link") manualQuery.text = ""; searchMode = "link"; manualQuery.forceActiveFocus() } }
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
+                SpecBtn { objectName: "customReplacementAutoMode"; label: "AUTO SEARCH"; primary: replacementDialog.searchMode === "auto"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.searchMode = "auto" }
+                SpecBtn { objectName: "customReplacementManualMode"; label: "MANUAL SEARCH"; primary: replacementDialog.searchMode === "manual"; enabled: !replacementDialog.searchBusy; onClicked: { if (replacementDialog.searchMode === "link") manualQuery.text = replacementDialog.detailSource.title + " " + replacementDialog.detailSource.artist; replacementDialog.searchMode = "manual"; manualQuery.forceActiveFocus() } }
+                SpecBtn { objectName: "customReplacementLinkMode"; label: "TIDAL LINK"; primary: replacementDialog.searchMode === "link"; enabled: !replacementDialog.searchBusy; onClicked: { if (replacementDialog.searchMode !== "link") manualQuery.text = ""; replacementDialog.searchMode = "link"; manualQuery.forceActiveFocus() } }
                 Item { Layout.fillWidth: true }
             }
             RowLayout {
-                visible: detailOpen; Layout.fillWidth: true
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
                 TextField {
                     id: manualQuery
                     objectName: "customReplacementManualQuery"
                     Layout.fillWidth: true
-                    placeholderText: searchMode === "link" ? "Paste TIDAL track URL" : "Artist or track title"
-                    enabled: !searchBusy && searchMode !== "auto"
+                    placeholderText: replacementDialog.searchMode === "link" ? "Paste TIDAL track URL" : "Artist or track title"
+                    enabled: !replacementDialog.searchBusy && replacementDialog.searchMode !== "auto"
                     selectByMouse: true
-                    onAccepted: searchDetail()
+                    onAccepted: replacementDialog.searchDetail()
                 }
                 SpecBtn {
                     objectName: "customReplacementManualSearch"
                     label: "SEARCH / REFRESH"
-                    enabled: !searchBusy && (searchMode === "auto" || !!manualQuery.text.trim())
-                    onClicked: searchDetail()
+                    enabled: !replacementDialog.searchBusy && (replacementDialog.searchMode === "auto" || !!manualQuery.text.trim())
+                    onClicked: replacementDialog.searchDetail()
                 }
             }
             ListView {
                 id: replacementList
                 objectName: "customReplacementList"
-                visible: !detailOpen
+                visible: !replacementDialog.detailOpen
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true; spacing: 6; model: replacementDialog.mainRows
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -366,7 +366,7 @@
             ListView {
                 id: detailList
                 objectName: "customReplacementDetailList"
-                visible: detailOpen
+                visible: replacementDialog.detailOpen
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true; spacing: 6; model: replacementDialog.detailRows
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -374,21 +374,21 @@
             }
             RowLayout {
                 Layout.fillWidth: true
-                SpecBtn { objectName: "customPreviousReplacement"; visible: !detailOpen; label: "PREVIOUS BATCH"; enabled: !searchBusy && offset > 0; onClicked: searchPage(Math.max(0, offset-20)) }
-                SpecBtn { objectName: "customNextReplacement"; visible: !detailOpen; label: "NEXT BATCH"; enabled: !searchBusy && offset+20 < total; onClicked: searchPage(offset+20) }
+                SpecBtn { objectName: "customPreviousReplacement"; visible: !replacementDialog.detailOpen; label: "PREVIOUS BATCH"; enabled: !replacementDialog.searchBusy && replacementDialog.offset > 0; onClicked: replacementDialog.searchPage(Math.max(0, replacementDialog.offset-20)) }
+                SpecBtn { objectName: "customNextReplacement"; visible: !replacementDialog.detailOpen; label: "NEXT BATCH"; enabled: !replacementDialog.searchBusy && replacementDialog.offset+20 < replacementDialog.total; onClicked: replacementDialog.searchPage(replacementDialog.offset+20) }
                 Item { Layout.fillWidth: true }
                 SpecBtn {
                     objectName: "customDownloadApproved"
                     primary: true
                     label: "DOWNLOAD APPROVED"
                     opacity: enabled ? 1 : 0.4
-                    enabled: !searchBusy && reviewHasApproved
+                    enabled: !replacementDialog.searchBusy && replacementDialog.reviewHasApproved
                     onClicked: {
-                        if (waves.downloadApprovedReplacements(qid)) {
+                        if (waves.downloadApprovedReplacements(replacementDialog.qid)) {
                             // A new download creates a new ledger; no stale results.
-                            resetSession()
+                            replacementDialog.resetSession()
                             replacementDialog.close()
-                        } else reviewMessage = "Cannot start now. Finish active downloads or reopen this playlist."
+                        } else replacementDialog.reviewMessage = "Cannot start now. Finish active downloads or reopen this playlist."
                     }
                 }
             }
