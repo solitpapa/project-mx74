@@ -35,7 +35,7 @@ def run(d, p, task, items, stop=None):
     )
 
 
-@pytest.mark.parametrize("playlists,total", [(1,100),(5,1000),(15,3000),(30,10000),(50,20000),(1,20000)])
+@pytest.mark.parametrize("playlists,total", [(1,100),(5,1000),(15,3000),(30,10000),(50,20000),(1,20000),(1,25000),(1,50000)])
 def test_large_collection_schedule(monkeypatch, playlists, total):
     peak = 0
     batch = 0
