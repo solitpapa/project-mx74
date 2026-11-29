@@ -10,7 +10,7 @@ Reference: https://github.com/peykc/qobuz-dl-gui/tree/v1.4.1 (GPL-3.0). Reviewed
 - Official purchased-file workflow: https://help.qobuz.com/en/articles/10168-how-to-download-albums-tracks-collections-or-complete-works. Partner contact: https://www.qobuz.com/pl-pl/page/annonceurs-partenariats.
 
 ## Implemented in this branch
-Native navigation tab Qobuz (web) opens the official web player in the user's default browser after an explicit click. No new in-app login, network client, local web server, token, or background Qobuz request. No Qobuz downloads or playlist sync implemented. Build and runtime remain unverified. Main is not modified.
+The separate native workspace patch now adds a Qobuz tab, local file selection, playlist destination name using the existing Waves download-folder setting, bounded sequential FLAC import, progress, cancellation after the current file, duplicate detection and exact-byte preservation. The official web player is still opened externally on explicit click. Local integrity testing requires a trusted installed `flac` executable (PATH or standard macOS package-manager locations). No provider session, online playlist browsing, remote download, account login, or replacement search is implemented. The native workspace is under validation (run 46255202960), not released; the separately published B14 TIDAL-only artifact is unchanged. Main is not modified.
 
 ## Next implementation acceptance criteria
 - Only use an authorized integration with explicitly documented permissions; no harvested client credentials, playback-to-file extraction, circumvention of geo/access restrictions, or alternate account/proxy fallback.
