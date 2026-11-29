@@ -177,6 +177,7 @@ edit(b, '''                    result = session.search(_replacement.search_query
                             if candidates:
                                 break''')
 edit(q, '" CUSTOM · BUILD 14"', '" CUSTOM · BUILD 15"')
+edit(q, 'title: "Waves Custom · Build 14"', 'title: "Waves Custom · Build 15"')
 edit(q, '        property bool searchBusy: false\n        property var reviewRows:', '''        property bool searchBusy: false
         property string manualSource: ""
         property var reviewRows:''')
