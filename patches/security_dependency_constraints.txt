@@ -1,0 +1,7 @@
+# Minimum fixed versions reported by GitHub Actions run 46237935336.
+# Exact versions verified on PyPI; resolver and fresh pip-audit still required.
+black==26.10.1
+certifi==2026.10.18
+filelock==4.2.1
+pillow==13.0.0
+virtualenv==21.14.10
