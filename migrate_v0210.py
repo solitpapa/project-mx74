@@ -172,6 +172,15 @@ edit("waves/custom_replacements.py", "def rank(source, candidate):\n    # Identi
 edit("waves/waves_ui/backend.py", "\"note\": \"ISRC agrees\" if source[\"isrc\"] and candidate[\"isrc\"] else \"ISRC not confirmed\"", "\"note\": _replacement.review_note(source, candidate)")
 edit("waves/waves_ui/backend.py", "                    logger.info(\"Replacement review: %d candidates, rejection counts=%s\",\n                                len(candidates), rejected)", "                    logger.info(\"Replacement review source=%s: %d candidates, rejection counts=%s\",\n                                source[\"id\"], len(candidates), rejected)")
 
+# A completed playlist is a historical run, not a proof of current membership.
+# Keep the done badge but allow a fresh explicit request even when ownership
+# is cold, partial, or invalidated. Running/preparing/queued remain guarded.
+edit("waves/waves_ui/qml/Main.qml",
+     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && owned && ownGateKind !== "" && mediaId !== ""',
+     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && (owned || (ownGateKind === "playlist" && liveSt === "done")) && ownGateKind !== "" && mediaId !== ""')
+# The existing playlist download engine enumerates .tracks/.items on each job;
+# no additional polling, requests, or restart are needed. Do not cache those
+# results for a new job or relax the active-job duplicate guard.
 git("add", "waves")
 git("diff", "--cached", "--check")
 paths = set(git("diff", "--cached", "--name-only", NEW).splitlines())
