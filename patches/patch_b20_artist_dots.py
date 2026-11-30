@@ -94,6 +94,19 @@ edit(p, '''            return self._keep_album_artist_file_name(padded, media, b
                 build(0, legacy_dots=True)
             )
         return padded''')
+# The pre-existing album-artist compatibility path accepts untagged files.
+# For dotted credits it must use the stricter identity rule as well.
+edit("waves/download.py", """            path_media_dst = self._keep_album_artist_file_name(
+                path_media_dst, media, *(build(*spelling, legacy_artist=True) for spelling in spellings)
+            )""", """            keep_legacy = (self._keep_dotted_artist_legacy_file_name
+                           if self._has_dotted_artist(media) else self._keep_album_artist_file_name)
+            path_media_dst = keep_legacy(
+                path_media_dst, media, *(build(*spelling, legacy_artist=True) for spelling in spellings)
+            )""")
+edit("waves/download.py", """            padded = self._keep_album_artist_file_name(padded, media, build(pad_min, True), build(0, True))""",
+"""            keep_legacy = (self._keep_dotted_artist_legacy_file_name
+                           if self._has_dotted_artist(media) else self._keep_album_artist_file_name)
+            padded = keep_legacy(padded, media, build(pad_min, True), build(0, True))""")
 p = root / "tests/test_primary_album_artist_folders_only.py"
 s = p.read_text(encoding="utf-8") + '''
 
