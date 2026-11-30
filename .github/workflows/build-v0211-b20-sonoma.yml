@@ -259,6 +259,18 @@ jobs:
           assert s.count(old) == 1
           p.write_text(s.replace(old, new, 1))
           PY
+          # Fail early on the actual two UI cases that blocked B20.
+          # The full double suites below remain unchanged, including both cases.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_settings_lavender_key.py")
+          s = p.read_text()
+          old = '        failures.append("the bar\'s red x did not cancel the download and bring the button back")'
+          new = old + '\n        print(f"Cancel diagnostic: abort={bridge._lavender_get_abort.is_set()} inflight={bridge._lavender_get_inflight} bar={bar.isVisible()} button={get_btn.isVisible()} mouse_visible={cancel.isVisible()} mouse_enabled={cancel.isEnabled()} state={q(\'settingsPage.lavGet\')!r} scene=({center.x()}, {center.y()})", file=sys.stderr)'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -x -o xfail_strict=true tests/test_b20_playlist_view.py::test_real_qml_playlist_controls tests/test_settings_lavender_key.py 2>&1 | tee "$GITHUB_WORKSPACE/test-ui-preflight.log"
           QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -o xfail_strict=true tests/test_package_version.py tests/test_custom_stability.py tests/test_custom_lyrics_cache.py tests/test_custom_recovery.py tests/test_custom_efficiency.py tests/test_custom_crash_stability.py tests/test_custom_build6.py tests/test_custom_build7.py tests/test_custom_build8.py tests/test_custom_build9.py tests/test_custom_build10.py tests/test_custom_build15.py tests/test_custom_build16.py tests/test_qml_loads.py tests/test_qml_bridge_slots.py tests/test_qml_plaintext_guard.py tests/test_missing_tracks_export.py tests/test_manifest_tail.py tests/test_ownership_bridge.py tests/test_ownership_store.py tests/test_db.py tests/test_collection_download_loop.py tests/test_collection_outcome.py tests/test_download_slots.py tests/test_download_queue_serial.py tests/test_queue_streams_started.py tests/test_lyrics_lrclib.py tests/test_lyrics_sidecar_overwrite.py tests/test_http_pool_idle_drop.py tests/test_flac_verify.py tests/test_page_store.py tests/test_page_reuse_caches.py tests/test_factory_reset.py tests/test_signout_stops_the_queue.py tests/test_download_file_operations.py tests/test_audit_download.py tests/test_final_audit_download.py tests/test_delisted_album_naming.py tests/test_artist_id_tag.py tests/test_tag_truths.py tests/test_queue_delta_protocol.py tests/test_queue_repeated_track_state.py tests/test_queue_row_quality.py tests/test_queue_row_state_is_not_resurrected.py tests/test_collection_rollup_ask.py tests/test_rollup_verdict.py tests/test_download_history_scenario.py tests/test_far_rows_and_edge_tilt.py tests/test_logo_eq_levels.py tests/test_logo_eq_pref.py tests/test_nav_my_tidal_pref.py tests/test_primary_album_artist_folders_only.py tests/test_diagnostics_content_marking.py tests/test_diagnostics_redactor.py tests/test_queue_button_chart_history.py tests/test_queue_button_finishing.py tests/test_queue_button_long_batch.py tests/test_queue_row_progress_density.py tests/test_settings_diagnostics_card.py tests/test_settings_sections.py tests/test_settings_tile_grid.py tests/test_frontend_audit_fixes.py tests/test_qml_color_literals.py tests/test_filename_torture.py tests/test_default_template_keeps_legacy_folder.py tests/test_merge_destination_sanitized.py tests/test_merge_member_destination_drift.py tests/test_audit_batch4.py tests/test_cover_round.py tests/test_edition_merge.py tests/test_final_audit_backend.py tests/test_illegal_replacement_map.py tests/test_audit_2026_11_27_fixes.py tests/test_final_audit_backend_2026_09_24.py tests/test_follow_store.py tests/test_lavender_get.py tests/test_library_bridge.py tests/test_library_joined.py tests/test_library_landed_index.py tests/test_library_presence_match.py tests/test_listed_date.py tests/test_lyrics_lavender.py tests/test_merge_writes_album_playlist.py tests/test_releases_backend.py tests/test_releases_quality_badge.py tests/test_settings_lavender_key.py tests/test_smb_relist.py tests/test_b18_playlist.py tests/test_b18_reconcile.py tests/test_b19_playlist_sort.py tests/test_issue46_playlist_duplicates.py tests/test_issue59_listing_cursor_paging.py tests/test_folder_tree_warm.py tests/test_folder_tree_freshness.py tests/test_b20_playlist_view.py tests/test_playlist_full_pagination.py --junitxml="$GITHUB_WORKSPACE/test-results.xml" 2>&1 | tee "$GITHUB_WORKSPACE/test-results.log"
           if grep -Eq "[0-9]+ skipped" "$GITHUB_WORKSPACE/test-results.log"; then exit 1; fi
 
@@ -510,6 +522,7 @@ jobs:
             test-results-second.xml
             test-results.log
             test-results-second.log
+            test-ui-preflight.log
             output/SHA256SUMS.txt
             output/TECHNICAL_VALIDATION.txt
             output/SONOMA_FLOOR.txt

@@ -132,6 +132,9 @@ def qml_scenario():
     from PySide6.QtCore import QEventLoop,QTimer,QUrl,QObject
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine,QQmlEngine,QQmlExpression
+    # Import QtQuick BEFORE loading QML so Shiboken uses QQuickWindow and
+    # QQuickItem wrappers instead of a generic QWindow/QObject.
+    from PySide6.QtQuick import QQuickWindow, QQuickItem
     from _qml_offline import patch_offline, PARK_LOGIN_QML
     patch_offline()
     from waves.waves_ui.app import _load_mono
@@ -144,6 +147,7 @@ def qml_scenario():
     engine.load(QUrl.fromLocalFile(str(Path(__file__).resolve().parents[1]/"waves/waves_ui/qml/Main.qml")))
     assert engine.rootObjects()
     root=engine.rootObjects()[0]
+    assert isinstance(root,QQuickWindow), type(root)
     root.resize(1280,820)
     def q(expr,obj=root):
         e=QQmlExpression(QQmlEngine.contextForObject(obj),obj,expr)
@@ -160,9 +164,16 @@ def qml_scenario():
     settle(300)
     q(PARK_LOGIN_QML)
     q("bootOverlay.done = true; bootContentShown = 1")
+    # Mirror the established offline history scenario: exercise the signed-in
+    # UI, with cached-token login disabled and no real TIDAL session.
+    bridge._logged_in = True
+    bridge.loggedInChanged.emit()
+    settle(200)
+    q(PARK_LOGIN_QML)
     q("root.browseOpen = true; root.libraryOpen = false; root.settingsOpen = false; root.artistOpen = false; root.releasesOpen = false")
     q("termsGate.visible = false; ffmpegGate.visible = false")
     settle(200)
+    assert q("root.signedIn") is True
     q("root.browsePageKey = 'item:playlist:p'; root.browsePage = null; root.browsePageLoading = true")
     rows=fixtures()
     for r in rows:
