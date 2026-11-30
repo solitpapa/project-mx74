@@ -49,10 +49,10 @@ def checked_extract(archive, target):
                 raise ValueError("Symlink in cache")
             if item.is_dir():
                 continue
-            # ccache 4's hashed manifest/result entries are under hexadecimal
+            # ccache 4 uses hex directory levels and base32hex object names; files are under hexadecimal
             # subdirectories; ignore all configs, logs and other cache metadata.
-            if (len(name.parts) < 2 or not all(re.fullmatch(r"[0-9a-f]", x) for x in name.parts[:-1])
-                    or not re.fullmatch(r"[0-9a-f]+[MR]", name.name)):
+            if (len(name.parts) != 3 or not all(re.fullmatch(r"[0-9a-f]", x) for x in name.parts[:-1])
+                    or not re.fullmatch(r"[0-9a-v]{31}[MR]", name.name)):
                 continue
             total += item.file_size
             if total > MAX_EXPANDED:
@@ -85,7 +85,7 @@ def main():
         if (run.get("conclusion") != "success" or run.get("head_branch") != "main"
                 or run.get("head_sha") != origin.get("head_sha")
                 or run.get("event") not in ("push","workflow_dispatch")
-                or not re.fullmatch(r"\.github/workflows/build-v0211-b[0-9]+-sonoma\.yml", run.get("path",""))):
+                or not re.fullmatch(r"\.github/workflows/build-v(?:0211|0212)-b[0-9]+-sonoma\.yml", run.get("path",""))):
             continue
         digest = str(artifact.get("digest") or "").removeprefix("sha256:")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
