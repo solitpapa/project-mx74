@@ -222,12 +222,13 @@ print("PASS: new Clear links QML IDs unique")
 # B21 intentionally adds exactly one modal scrim. Keep upstream's
 # opacity/color checks untouched and extend the exact inventory by one.
 edit("tests/test_qml_color_literals.py", "    assert len(scrims) == 20, f\"expected the 20 modal scrims, found {len(scrims)}\"", "    assert len(scrims) == 21, f\"expected the 21 modal scrims (including Clear links), found {len(scrims)}\"")
-# B21: leave the exact 3064-row, unique-ID and <100ms event-loop
-# acceptance test unchanged. Reduce expensive HistoryRow layout work
-# from eight to four rows per GUI tick; preserve in-flight/page protocol,
-# cacheBuffer and the total page-size/ordering semantics.
-edit(qml, "                var chunk = pending.slice(0, 8)\n                root.historyPendingRows = pending.slice(8)\n                libHistoryModel.append(chunk)", "                var chunk = pending.slice(0, 4)\n                root.historyPendingRows = pending.slice(4)\n                libHistoryModel.append(chunk)")
-print("PASS: history commits bounded to four rows per GUI tick; unchanged 3064-row / 100ms acceptance")
+# B21: preserve both the 30s complete pagination and <100ms event-loop
+# gates. Four rows per tick passed responsiveness but timed out during
+# the full suite. Six rows per tick reduces timer overhead while a smaller
+# offscreen buffer limits delegate layout. Keep 50-row page and IDs intact.
+edit(qml, "                var chunk = pending.slice(0, 8)\n                root.historyPendingRows = pending.slice(8)\n                libHistoryModel.append(chunk)", "                var chunk = pending.slice(0, 6)\n                root.historyPendingRows = pending.slice(6)\n                libHistoryModel.append(chunk)")
+edit(qml, "                    cat: \"history\"; model: libHistoryModel\n                    // Reuse delegates; pre-render about one compact row.\n                    cacheBuffer: 72", "                    cat: \"history\"; model: libHistoryModel\n                    // Reuse delegates; keep the offscreen buffer below one row.\n                    cacheBuffer: 36")
+print("PASS: six-row history batch, half-row offscreen buffer; unchanged 3064-row / 30s / 100ms acceptance")
 # Extend the established paste scenario: same real QML, modal cancellation
 # and approval; no live account and no queue/file mutation.
 edit("tests/test_search_paste_autosearch.py",
