@@ -1,0 +1,468 @@
+name: Waves v0.2.11 + B19 TIDAL-only – Sonoma ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-v0211-b19-sonoma.yml'
+      - 'patches/**'
+      - 'migrate_v0210.py'
+      - 'migrate_v0211.py'
+      - 'requirements-qt-sonoma-legacy.txt'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: waves-v0211-b19-sonoma-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile and verify Sonoma target
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      POETRY_NO_INTERACTION: '1'
+      POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - name: Check out patch repository without persisting credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify native Apple Silicon and available build tools
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          test "$(uname -m)" = 'arm64'
+          xcode-select -p
+          xcrun --find clang
+          command -v make
+
+      - name: Use official Python 3.13 (arm64)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          architecture: 'arm64'
+
+      - name: Install Poetry without Homebrew
+        run: |
+          set -euo pipefail
+          python -m pip install 'poetry==2.2.1'
+          poetry --version
+
+      - name: Reconstruct verified 0.2.11+B15 and apply B16
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-checkout https://github.com/iamprivacy/Waves.git waves-src
+          git -C waves-src checkout --detach 742f8efd7b7903533a73ffa6eb85bf5ae4241c68
+          python migrate_v0210.py waves-src
+          python patches/patch_build15.py waves-src
+          python migrate_v0211.py waves-src
+          python patches/patch_build16.py waves-src
+          python patches/harden_ffmpeg.py waves-src
+          python patches/test_ffmpeg_signature_gate.py waves-src
+          sha="$(git -C waves-src rev-parse 'v0.2.11^{commit}')"
+          test "$sha" = '55211f0b277eb9bf82a163ff0d2f0a86a64f80d3'
+          printf '%s\n' "$sha" > UPSTREAM_COMMIT.txt
+
+      - name: Run isolated naming and queue regression tests
+        run: |
+          set -euo pipefail
+          python patches/verify_patch.py waves-src
+          python patches/verify_queue.py waves-src
+
+      - name: Apply audited dependency versions
+        run: python patches/remediate_dependencies.py waves-src 0.2.11
+
+      - name: Install locked Waves dependencies
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          poetry env use "$(command -v python)"
+          # Install locked dependencies, not stale project distribution metadata.
+          # Run Waves directly from its corresponding source tree.
+          poetry lock
+          poetry check --lock
+          poetry install --all-extras --with dev --no-root --no-interaction
+          poetry run python -c 'import platform,sys; assert platform.machine()=="arm64"; assert sys.version_info[:2]==(3,13)'
+
+      - name: Install hash-pinned Qt 6.9.3 candidate; check actual binary floor
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          poetry run python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r ../requirements-qt-sonoma-legacy.txt
+          poetry run python -c 'import PySide6; from PySide6.QtCore import QTimer, qVersion; assert PySide6.__version__==qVersion()=="6.9.3"'
+          poetry run python -m pip check
+
+      - name: Fail on known vulnerable Python distributions
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/audit-venv"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip install --only-binary=:all: 'pip-audit==2.10.1'
+          site="$(poetry run python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip_audit --strict --path "$site"
+
+      - name: Check Qt core binary deployment floors before expensive tests
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          poetry run python - <<'PY'
+          import pathlib, subprocess, re
+          import PySide6, shiboken6
+          qt = pathlib.Path(PySide6.__file__).parent
+          sh = pathlib.Path(shiboken6.__file__).parent
+          files = list(qt.glob("QtCore*.so")) + list(qt.glob("libpyside6*.dylib")) + list(sh.glob("Shiboken*.so")) + list(sh.glob("libshiboken6*.dylib"))
+          assert len(files) >= 4, files
+          for p in files:
+              data = subprocess.check_output(["otool", "-arch", "all", "-l", str(p)], text=True)
+              versions = re.findall(r"(?m)^\s*minos\s+(\d+(?:\.\d+){0,2})\s*$", data)
+              versions += re.findall(r"LC_VERSION_MIN_MACOSX\s*\n\s*cmdsize\s+\d+\s*\n\s*version\s+(\d+(?:\.\d+){0,2})", data)
+              assert versions, p
+              print(p.name, versions)
+              for v in versions:
+                  t = tuple(map(int, v.split(".")))
+                  assert (t + (0,0,0))[:3] <= (14,0,0), (str(p), v)
+          PY
+
+      - name: Install and verify FFmpeg for real audio fixture tests
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+          command -v ffmpeg >/dev/null
+          command -v ffprobe >/dev/null
+          ffmpeg -version >/dev/null
+          command -v ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Run upstream and custom offline regression suite
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          cp ../patches/test_custom_stability.py tests/test_custom_stability.py
+          cp ../patches/test_custom_lyrics_cache.py tests/test_custom_lyrics_cache.py
+          cp ../patches/test_custom_recovery.py tests/test_custom_recovery.py
+          cp ../patches/test_custom_efficiency.py tests/test_custom_efficiency.py
+          cp ../patches/test_custom_crash_stability.py tests/test_custom_crash_stability.py
+          cp ../patches/test_custom_build6.py tests/test_custom_build6.py
+          cp ../patches/test_custom_build7.py tests/test_custom_build7.py
+          cp ../patches/test_custom_build8.py tests/test_custom_build8.py
+          cp ../patches/test_custom_build9.py tests/test_custom_build9.py
+          cp ../patches/test_custom_build10.py tests/test_custom_build10.py
+          cp ../patches/test_custom_build15.py tests/test_custom_build15.py
+          cp ../patches/test_custom_build16.py tests/test_custom_build16.py
+          # Keep the B14 test source intact; adapt only B15's copy to its version
+          # and delegate geometry, and assert real full candidate text in Main.qml.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_custom_build10.py")
+          s = p.read_text()
+          edits = [
+              ('Waves Custom · Build 14', 'Waves Custom · Build 15'),
+              ('v0.2.10 CUSTOM · BUILD 14', 'v0.2.11 CUSTOM · BUILD 15'),
+              ('10 * 110 - 120', '10 * 152 - 120'),
+              ('candidate = dict(source, id="100000107", album="Synthetic release")', 'candidate = dict(source, id="100000107", album="Synthetic release", artist="Artist Zeta, Guest Epsilon", title="Fixture Four (Original Mix)")'),
+              ('    click(candidates[0])\n    assert bridge.approved', '    labels = []\n    def visit_labels(item):\n        if item.objectName() == "customReplacementCandidateCredits":\n            labels.append(item.property("text"))\n        for child in item.childItems():\n            visit_labels(child)\n    visit_labels(content)\n    assert "Artist Zeta, Guest Epsilon — Fixture Four (Original Mix)" in labels\n    click(candidates[0])\n    assert bridge.approved'),
+          ]
+          for old, new in edits:
+              assert old in s, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+          python ../patches/test_b16_ui_upgrade.py .
+          cp ../patches/test_b18_playlist.py tests/test_b18_playlist.py
+          cp ../patches/test_b18_reconcile.py tests/test_b18_reconcile.py
+          python ../patches/patch_b18_playlist.py .
+          python ../patches/patch_b18_ui.py .
+          python ../patches/patch_b18_reconcile.py .
+          python ../patches/test_b18_ui_upgrade.py .
+          cp ../patches/test_b19_playlist_sort.py tests/test_b19_playlist_sort.py
+          python ../patches/patch_b19_playlist_sort.py .
+          # Custom recovery intentionally adds one file to factory reset's wipe list.
+          # Keep the exact upstream assertion and extend its expected set by that file.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_db.py")
+          s = p.read_text()
+          old = "    assert set(_FACTORY_WIPE_FILES) == by_hand"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, '    by_hand.add("custom_playlist_recovery.json")\n    by_hand.add("custom_replacements.json")\n' + old, 1))
+          PY
+          # The custom queue adds source text before qBody; locate the actual
+          # Loader declaration instead of an arbitrary 12000-character window.
+          # Preserve every original assertion, including the loader activation.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_frontend_audit_fixes.py")
+          s = p.read_text()
+          old = '    body = MAIN[i : i + 12000]'
+          new = ('    qbody = MAIN.index("id: qBody", i)\n'
+                 '    assert qbody < MAIN.index("id: activeRect", qbody)\n'
+                 '    body = MAIN[i : MAIN.index("id: activeRect", qbody)]')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          # Exercise both notification capabilities instead of skipping the
+          # intentionally absent section; preserve all supported-case assertions.
+          # For control characters test the actual final path even when the
+          # component sanitizer already removed the character before OS sanitizing.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_settings_tile_grid.py")
+          s = p.read_text()
+          old = 'def test_notifications_master_rides_beside_the_title(schema):'
+          new = 'def test_notifications_master_rides_beside_the_title(schema, request):'
+          assert s.count(old) == 1
+          s = s.replace(old, new, 1)
+          old = '    if notify is None:\n        pytest.skip("no banner support, no Notifications section")'
+          new = ('    supports_banner = request.node.callspec.params["schema"]\n'
+                 '    assert (notify is not None) == supports_banner\n'
+                 '    if not supports_banner:\n'
+                 '        assert not [f for section in schema for f in section["fields"] if f.get("master")]\n'
+                 '        return')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          p = Path("tests/test_merge_destination_sanitized.py")
+          s = p.read_text()
+          old = '    if _same(plain.parent, written.parent):\n        pytest.skip("path_file_sanitize leaves this folder unchanged on this platform")'
+          new = ('    assert chr(0) not in str(written)\n'
+                 '    if _same(plain.parent, written.parent):\n'
+                 '        assert chr(0) not in str(plain), "component sanitizer must already remove NUL"')
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          # Keep the actual scrolling, exact count and <100ms event-loop checks.
+          # Wait on async page completion, not a fixed 120ms runner assumption.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tests/test_download_history_scenario.py")
+          s = p.read_text()
+          old = "    for _ in range(total // 50 + 5):\n        if not q(\"libCatHasMore['history']\"):\n            break\n        q(\"libHistoryList.positionViewAtEnd()\")\n        worst_page = max(worst_page, pump(120))"
+          new = "    deadline = time.monotonic() + 30\n    for _ in range(total // 50 + 5):\n        if not q(\"libCatHasMore['history']\"):\n            break\n        before = q(\"libHistoryModel.count\")\n        q(\"libHistoryList.positionViewAtEnd()\")\n        page_deadline = min(deadline, time.monotonic() + 1.5)\n        while time.monotonic() < page_deadline:\n            worst_page = max(worst_page, pump(20))\n            if q(\"libHistoryModel.count\") > before and not q(\"libLoadingMore\"):\n                break\n            if not q(\"libCatHasMore['history']\"):\n                break\n        if q(\"libHistoryModel.count\") == before and q(\"libCatHasMore['history']\"):\n            check(False, f\"history pagination made no progress from {before} rows within 1.5s\")\n            break\n        if time.monotonic() >= deadline:\n            check(False, \"history pagination exceeded the 30s scenario budget\")\n            break\n    ids = q(\"Array.from({length: libHistoryModel.count}, function(_, i) { return libHistoryModel.get(i).id })\")\n    check(len(set(ids)) == total, \"history pagination lost or duplicated entry IDs\")"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -o xfail_strict=true tests/test_package_version.py tests/test_custom_stability.py tests/test_custom_lyrics_cache.py tests/test_custom_recovery.py tests/test_custom_efficiency.py tests/test_custom_crash_stability.py tests/test_custom_build6.py tests/test_custom_build7.py tests/test_custom_build8.py tests/test_custom_build9.py tests/test_custom_build10.py tests/test_custom_build15.py tests/test_custom_build16.py tests/test_qml_loads.py tests/test_qml_bridge_slots.py tests/test_qml_plaintext_guard.py tests/test_missing_tracks_export.py tests/test_manifest_tail.py tests/test_ownership_bridge.py tests/test_ownership_store.py tests/test_db.py tests/test_collection_download_loop.py tests/test_collection_outcome.py tests/test_download_slots.py tests/test_download_queue_serial.py tests/test_queue_streams_started.py tests/test_lyrics_lrclib.py tests/test_lyrics_sidecar_overwrite.py tests/test_http_pool_idle_drop.py tests/test_flac_verify.py tests/test_page_store.py tests/test_page_reuse_caches.py tests/test_factory_reset.py tests/test_signout_stops_the_queue.py tests/test_download_file_operations.py tests/test_audit_download.py tests/test_final_audit_download.py tests/test_delisted_album_naming.py tests/test_artist_id_tag.py tests/test_tag_truths.py tests/test_queue_delta_protocol.py tests/test_queue_repeated_track_state.py tests/test_queue_row_quality.py tests/test_queue_row_state_is_not_resurrected.py tests/test_collection_rollup_ask.py tests/test_rollup_verdict.py tests/test_download_history_scenario.py tests/test_far_rows_and_edge_tilt.py tests/test_logo_eq_levels.py tests/test_logo_eq_pref.py tests/test_nav_my_tidal_pref.py tests/test_primary_album_artist_folders_only.py tests/test_diagnostics_content_marking.py tests/test_diagnostics_redactor.py tests/test_queue_button_chart_history.py tests/test_queue_button_finishing.py tests/test_queue_button_long_batch.py tests/test_queue_row_progress_density.py tests/test_settings_diagnostics_card.py tests/test_settings_sections.py tests/test_settings_tile_grid.py tests/test_frontend_audit_fixes.py tests/test_qml_color_literals.py tests/test_filename_torture.py tests/test_default_template_keeps_legacy_folder.py tests/test_merge_destination_sanitized.py tests/test_merge_member_destination_drift.py tests/test_audit_batch4.py tests/test_cover_round.py tests/test_edition_merge.py tests/test_final_audit_backend.py tests/test_illegal_replacement_map.py tests/test_audit_2026_11_27_fixes.py tests/test_final_audit_backend_2026_09_24.py tests/test_follow_store.py tests/test_lavender_get.py tests/test_library_bridge.py tests/test_library_joined.py tests/test_library_landed_index.py tests/test_library_presence_match.py tests/test_listed_date.py tests/test_lyrics_lavender.py tests/test_merge_writes_album_playlist.py tests/test_releases_backend.py tests/test_releases_quality_badge.py tests/test_settings_lavender_key.py tests/test_smb_relist.py tests/test_b18_playlist.py tests/test_b18_reconcile.py tests/test_b19_playlist_sort.py tests/test_issue46_playlist_duplicates.py tests/test_issue59_listing_cursor_paging.py tests/test_folder_tree_warm.py tests/test_folder_tree_freshness.py --junitxml="$GITHUB_WORKSPACE/test-results.xml" 2>&1 | tee "$GITHUB_WORKSPACE/test-results.log"
+          if grep -Eq "[0-9]+ skipped" "$GITHUB_WORKSPACE/test-results.log"; then exit 1; fi
+
+      - name: Second independent offline verification with fresh pytest process
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -o xfail_strict=true tests/test_package_version.py tests/test_custom_stability.py tests/test_custom_lyrics_cache.py tests/test_custom_recovery.py tests/test_custom_efficiency.py tests/test_custom_crash_stability.py tests/test_custom_build6.py tests/test_custom_build7.py tests/test_custom_build8.py tests/test_custom_build9.py tests/test_custom_build10.py tests/test_custom_build15.py tests/test_custom_build16.py tests/test_qml_loads.py tests/test_qml_bridge_slots.py tests/test_qml_plaintext_guard.py tests/test_missing_tracks_export.py tests/test_manifest_tail.py tests/test_ownership_bridge.py tests/test_ownership_store.py tests/test_db.py tests/test_collection_download_loop.py tests/test_collection_outcome.py tests/test_download_slots.py tests/test_download_queue_serial.py tests/test_queue_streams_started.py tests/test_lyrics_lrclib.py tests/test_lyrics_sidecar_overwrite.py tests/test_http_pool_idle_drop.py tests/test_flac_verify.py tests/test_page_store.py tests/test_page_reuse_caches.py tests/test_factory_reset.py tests/test_signout_stops_the_queue.py tests/test_download_file_operations.py tests/test_audit_download.py tests/test_final_audit_download.py tests/test_delisted_album_naming.py tests/test_artist_id_tag.py tests/test_tag_truths.py tests/test_queue_delta_protocol.py tests/test_queue_repeated_track_state.py tests/test_queue_row_quality.py tests/test_queue_row_state_is_not_resurrected.py tests/test_collection_rollup_ask.py tests/test_rollup_verdict.py tests/test_download_history_scenario.py tests/test_far_rows_and_edge_tilt.py tests/test_logo_eq_levels.py tests/test_logo_eq_pref.py tests/test_nav_my_tidal_pref.py tests/test_primary_album_artist_folders_only.py tests/test_diagnostics_content_marking.py tests/test_diagnostics_redactor.py tests/test_queue_button_chart_history.py tests/test_queue_button_finishing.py tests/test_queue_button_long_batch.py tests/test_queue_row_progress_density.py tests/test_settings_diagnostics_card.py tests/test_settings_sections.py tests/test_settings_tile_grid.py tests/test_frontend_audit_fixes.py tests/test_qml_color_literals.py tests/test_filename_torture.py tests/test_default_template_keeps_legacy_folder.py tests/test_merge_destination_sanitized.py tests/test_merge_member_destination_drift.py tests/test_audit_batch4.py tests/test_cover_round.py tests/test_edition_merge.py tests/test_final_audit_backend.py tests/test_illegal_replacement_map.py tests/test_audit_2026_11_27_fixes.py tests/test_final_audit_backend_2026_09_24.py tests/test_follow_store.py tests/test_lavender_get.py tests/test_library_bridge.py tests/test_library_joined.py tests/test_library_landed_index.py tests/test_library_presence_match.py tests/test_listed_date.py tests/test_lyrics_lavender.py tests/test_merge_writes_album_playlist.py tests/test_releases_backend.py tests/test_releases_quality_badge.py tests/test_settings_lavender_key.py tests/test_smb_relist.py tests/test_b18_playlist.py tests/test_b18_reconcile.py tests/test_b19_playlist_sort.py tests/test_issue46_playlist_duplicates.py tests/test_issue59_listing_cursor_paging.py tests/test_folder_tree_warm.py tests/test_folder_tree_freshness.py --junitxml="$GITHUB_WORKSPACE/test-results-second.xml" 2>&1 | tee "$GITHUB_WORKSPACE/test-results-second.log"
+          if grep -Eq "[0-9]+ skipped" "$GITHUB_WORKSPACE/test-results-second.log"; then exit 1; fi
+
+      - name: Enforce full matching regression suites
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          def verified(path):
+              root = ET.parse(path).getroot()
+              cases = list(root.iter("testcase"))
+              assert len(cases) >= 2006, (path, len(cases))
+              assert sum("test_b19_playlist_sort" in case.get("classname", "") for case in cases) == 20
+              assert sum("test_issue46_playlist_duplicates" in case.get("classname", "") for case in cases) == 7
+              assert sum("test_issue59_listing_cursor_paging" in case.get("classname", "") for case in cases) == 10
+              assert sum("test_folder_tree_warm" in case.get("classname", "") for case in cases) == 7
+              assert sum("test_folder_tree_freshness" in case.get("classname", "") for case in cases) == 6
+              assert sum("test_b18_playlist" in case.get("classname", "") for case in cases) == 20
+              assert sum("test_b18_reconcile" in case.get("classname", "") for case in cases) == 11
+              for case in cases:
+                  assert not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")), (path, case.attrib)
+              return Counter((case.get("classname"), case.get("name")) for case in cases)
+          first = verified("test-results.xml")
+          second = verified("test-results-second.xml")
+          assert first == second, "Regression suites differ"
+          print(f"PASS: {sum(first.values())} identical test cases per run; zero errors, failures or skips")
+          PY
+
+      - name: Build original standalone macOS app using Nuitka
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          WAVES_MACOS_MIN=14.0 make gui-waves 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          test -d dist/waves.app
+
+      - name: Rebrand the separate copy and sign ad hoc
+        run: |
+          set -euo pipefail
+          APP='waves-src/dist/waves.app'
+          PLIST="$APP/Contents/Info.plist"
+          plutil -replace CFBundleName -string 'Waves Custom' "$PLIST"
+          plutil -replace CFBundleDisplayName -string 'Waves Custom' "$PLIST"
+          plutil -replace CFBundleIdentifier -string 'local.waves.custom.029' "$PLIST"
+          plutil -replace CFBundleVersion -string '19.0' "$PLIST"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")" = '19.0'
+          plutil -replace CFBundleShortVersionString -string '0.2.11' "$PLIST"
+          plutil -replace LSMinimumSystemVersion -string '14.0' "$PLIST"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p output
+          ditto "$APP" 'output/Waves Custom.app'
+          test -d 'output/Waves Custom.app/Contents/MacOS'
+          ditto -c -k --sequesterRsrc --keepParent 'output/Waves Custom.app' \
+            'output/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip'
+          shasum -a 256 'output/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip' > output/SHA256SUMS.txt
+          unzip -tq 'output/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip'
+          verify_dir="$(mktemp -d)"
+          ditto -x -k 'output/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip' "$verify_dir"
+          codesign --verify --deep --strict --verbose=2 "$verify_dir/Waves Custom.app"
+          rm -rf "$verify_dir"
+          cp UPSTREAM_COMMIT.txt output/
+          printf '%s\n' 'Pinned author v0.2.11 + verified B16 TIDAL baseline. B18 independent playlist edit controls; metadata version retention; one-shot explicit replacement approvals; per-position on-disk verification reports. B19 playlist date capture, reversible cached server order and folder sort. Playlist edits tested offline only. Qobuz not included. macOS 14+ (static Mach-O floor check; runtime CI on macOS 15) ARM64; ad hoc signed, not Apple notarized. Offline regression only.' > output/BUILD_NOTES.md
+
+      - name: Include corresponding modified sources (AGPL)
+        run: |
+          set -euo pipefail
+          tar -czf output/Waves-Custom-v0.2.11-Build19-modified-source.tar.gz \
+            --exclude=.git --exclude=.venv --exclude=dist \
+            -C waves-src .
+          cp -R patches output/patches
+          cp migrate_v0210.py migrate_v0211.py output/
+
+      - name: Verify executable architecture and technical archive
+        run: |
+          set -euo pipefail
+          app='output/Waves Custom.app'
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
+          shasum -a 256 -c output/SHA256SUMS.txt
+          printf '%s\n' 'PASS: ARM64 executable, ad hoc signature and local ZIP extraction verified; TIDAL-only edition.' > output/TECHNICAL_VALIDATION.txt
+
+      - name: Require actual macOS 14 floor of every bundled Mach-O before publication
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee output/SONOMA_FLOOR.txt
+          import pathlib, plistlib, subprocess, re
+          app = pathlib.Path("output/Waves Custom.app")
+          floor = (14, 0, 0)
+          def version(s):
+              v = tuple(map(int, s.split(".")))
+              return (v + (0, 0, 0))[:3]
+          with (app / "Contents/Info.plist").open("rb") as f:
+              assert plistlib.load(f)["LSMinimumSystemVersion"] == "14.0"
+          failures = []
+          count = 0
+          mach_magic = {bytes.fromhex(x) for x in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
+          for p in app.rglob("*"):
+              if not p.is_file() or p.is_symlink():
+                  continue
+              with p.open("rb") as f:
+                  if f.read(4) not in mach_magic:
+                      continue
+              proc = subprocess.run(["otool", "-arch", "all", "-l", str(p)], capture_output=True, text=True)
+              if proc.returncode:
+                  failures.append(f"{p}: cannot inspect Mach-O")
+                  continue
+              versions = []
+              cmd = ""
+              for line in proc.stdout.splitlines():
+                  m = re.match(r"\s*cmd\s+(\S+)", line)
+                  if m:
+                      cmd = m.group(1)
+                  m = re.match(r"\s*(minos|version)\s+(\d+(?:\.\d+){0,2})\s*$", line)
+                  if m and ((cmd == "LC_BUILD_VERSION" and m.group(1) == "minos") or (cmd == "LC_VERSION_MIN_MACOSX" and m.group(1) == "version")):
+                      versions.append(version(m.group(2)))
+              count += 1
+              if not versions:
+                  failures.append(f"{p}: missing macOS minimum load command")
+              elif max(versions) > floor:
+                  failures.append(f"{p}: requires {'.'.join(map(str,max(versions)))}")
+          print(f"Inspected {count} Mach-O files")
+          for failure in failures:
+              print(failure)
+          assert count > 0 and not failures, "Actual Mach-O Sonoma floor failed; do not publish"
+          print("PASS: all inspected Mach-O slices declare macOS 14.0 or lower")
+          PY
+
+      - name: Upload matching sources and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v0211-B19-Sonoma-source-and-checksums
+          path: |
+            output/Waves-Custom-v0.2.11-Build19-modified-source.tar.gz
+            output/SHA256SUMS.txt
+            output/UPSTREAM_COMMIT.txt
+            output/BUILD_NOTES.md
+            output/patches/
+            output/migrate_v0210.py
+            output/migrate_v0211.py
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload explicitly requested TIDAL-only ZIP
+        id: sonoma_upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Waves-Custom-v0.2.11-B19-TIDAL-only-Sonoma-ARM64
+          path: output/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Download uploaded artifact to verify transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.sonoma_upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.sonoma_upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT_ID"
+          test -n "$ARTIFACT_DIGEST"
+          mkdir -p transport-check
+          curl --fail --silent --show-error --location --retry 8 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            -o "$RUNNER_TEMP/sonoma-transport.zip"
+          printf '%s  %s\n' "$ARTIFACT_DIGEST" "$RUNNER_TEMP/sonoma-transport.zip" | shasum -a 256 -c -
+          unzip -tq "$RUNNER_TEMP/sonoma-transport.zip"
+          unzip -q "$RUNNER_TEMP/sonoma-transport.zip" -d transport-check
+
+      - name: Verify published bytes, ZIP, signature and architecture
+        run: |
+          set -euo pipefail
+          zip='transport-check/Waves-Custom-v0.2.11-Build19-TIDAL-ONLY-SONOMA-ARM64.zip'
+          cmp "$zip" "output/${zip##*/}"
+          unzip -tq "$zip"
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          ditto -x -k "$zip" "$verify_dir"
+          app="$verify_dir/Waves Custom.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
+          printf '%s\n' 'PASS: uploaded ZIP matches locally verified bytes and extracted ARM64 app signature is valid.'
+
+      - name: Preserve test and packaging evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v0211-B19-Sonoma-build-evidence
+          path: |
+            build.log
+            test-results.xml
+            test-results-second.xml
+            test-results.log
+            test-results-second.log
+            output/SHA256SUMS.txt
+            output/TECHNICAL_VALIDATION.txt
+            output/SONOMA_FLOOR.txt
+            output/BUILD_NOTES.md
+          retention-days: 7
+          if-no-files-found: warn
