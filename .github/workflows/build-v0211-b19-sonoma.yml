@@ -314,13 +314,11 @@ jobs:
           echo "prefix=waves-trusted-main-ccache-v1-${fingerprint}-" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/waves-compiler-key.txt"
 
-      - name: Restore only the trusted main C compiler object cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ runner.temp }}/waves-ccache
-          key: ${{ steps.compiler_cache.outputs.prefix }}${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.compiler_cache.outputs.prefix }}
+      - name: Restore verified compiler objects from a successful trusted main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_NAME: ${{ steps.compiler_cache.outputs.prefix }}
+        run: python patches/restore_compiler_cache.py
 
       - name: Build original standalone macOS app using Nuitka
         working-directory: waves-src
@@ -331,7 +329,7 @@ jobs:
           # Ignore any configuration contained in a restored cache.
           export CCACHE_DIR="$RUNNER_TEMP/waves-ccache"
           export CCACHE_CONFIGPATH="$RUNNER_TEMP/waves-ccache.conf"
-          printf '%s\n' 'compiler_check = content' 'max_size = 1G' > "$CCACHE_CONFIGPATH"
+          printf '%s\n' 'compiler_check = content' 'max_size = 300M' > "$CCACHE_CONFIGPATH"
           export CCACHE_COMPILERCHECK=content
           WAVES_MACOS_MIN=14.0 make gui-waves 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
           test -d dist/waves.app
@@ -486,12 +484,16 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/$binary")" = arm64
           printf '%s\n' 'PASS: uploaded ZIP matches locally verified bytes and extracted ARM64 app signature is valid.'
 
-      - name: Save compiler object cache only after all release checks passed
+      - name: Save compiler objects only after all release checks passed
         if: success() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: ${{ runner.temp }}/waves-ccache
-          key: ${{ steps.compiler_cache.outputs.prefix }}${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.compiler_cache.outputs.prefix }}
+          path: ${{ runner.temp }}/waves-ccache/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: warn
 
       - name: Preserve test and packaging evidence
         if: always()
