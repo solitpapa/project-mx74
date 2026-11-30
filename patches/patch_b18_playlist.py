@@ -17,7 +17,7 @@ def edit(path, old, new, n=1):
 
 shutil.copyfile(here / "custom_playlist_edits.py", root / "waves/custom_playlist_edits.py")
 backend = "waves/waves_ui/backend.py"
-edit(backend, "from waves import custom_replacements as _replacement\n", "from waves import custom_replacements as _replacement\nfrom waves import custom_playlist_edits as _playlist_edit\nfrom tidalapi import UserPlaylist\n")
+edit(backend, "from waves import custom_replacements as _replacement\n", "from waves import custom_replacements as _replacement\nfrom waves import custom_playlist_edits as _playlist_edit\nfrom tidalapi.playlist import UserPlaylist\n")
 edit(backend, '_TRACK_DETAIL_KEYS = ("artist", "album", "isrc", "kind")', '_TRACK_DETAIL_KEYS = ("artist", "album", "isrc", "kind", "version")')
 edit(backend, '''        "artist": str(artist),
         "album": album if isinstance(album, str) else "",''', '''        **_playlist_edit.metadata(media),
