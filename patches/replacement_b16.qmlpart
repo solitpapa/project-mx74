@@ -1,0 +1,488 @@
+    Dialog {
+        id: replacementDialog
+        objectName: "customReplacementDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        padding: 14
+        width: Math.min(root.width - 40, 840)
+        height: Math.min(root.height - 40, 700)
+        title: "Find replacements"
+        background: Rectangle { color: root.surface; radius: 12; border.color: root.outline }
+        header: RowLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; Layout.leftMargin: 14; Layout.topMargin: 12
+                text: "Find replacements"; textFormat: Text.PlainText
+                color: root.textHi; font.family: root.uiFont; font.bold: true; font.pixelSize: 18
+            }
+            SpecBtn {
+                objectName: "customCloseReplacement"
+                Layout.rightMargin: 14; Layout.topMargin: 12
+                icon: "close"
+                onClicked: replacementDialog.close()
+            }
+        }
+        property int qid: -1
+        property int offset: 0
+        property int total: 0
+        property bool searchBusy: false
+        property string manualSource: ""
+        property string requestSource: ""
+        property string requestMode: ""
+        property string sessionKey: ""
+        property var allSources: []
+        property var reviewRows: []
+        property var pageCache: ({})
+        property var trackStates: ({})
+        property var approvedBySource: ({})
+        property var approvedRows: ({})
+        property string reviewMessage: ""
+        property string listMessage: ""
+        property bool reviewHasApproved: false
+        property string filter: "all"
+        property string searchMode: "auto"
+        property var detailRows: []
+        property var detailSource: ({})
+        property real listScroll: 0
+        property bool detailOpen: manualSource !== ""
+        readonly property int approvedCount: Object.keys(approvedBySource).length
+        readonly property int trackIndex: {
+            for (var i = 0; i < allSources.length; ++i)
+                if (allSources[i].id === manualSource) return i
+            return -1
+        }
+        function copyMap(map) {
+            var out = {}
+            for (var key in map) out[key] = map[key]
+            return out
+        }
+        function isCandidateApproved(sid, cid) {
+            return !!cid && approvedBySource["id:" + sid] === cid
+        }
+        function setCandidateApproval(sid, cid, approve, manual, row) {
+            var ok = manual ? waves.approveManualReplacement(qid, sid, cid, approve)
+                            : waves.approveReplacement(qid, sid, cid, approve)
+            if (!ok) {
+                reviewMessage = "Approval could not be saved."
+                return
+            }
+            var updated = copyMap(approvedBySource)
+            var selected = copyMap(approvedRows)
+            if (approve) {
+                updated["id:" + sid] = cid
+                if (row) selected["id:" + sid] = row
+            } else {
+                delete updated["id:" + sid]
+                delete selected["id:" + sid]
+            }
+            reviewHasApproved = waves.hasApprovedReplacements(qid)
+            reviewMessage = approve ? "Approved locally. Download with the button below." : "Approval revoked."
+            approvedBySource = updated
+            approvedRows = selected
+        }
+        function resetSession() {
+            sessionKey = ""; allSources = []; reviewRows = []; pageCache = ({})
+            trackStates = ({}); approvedBySource = ({}); approvedRows = ({})
+            manualSource = ""; requestSource = ""; requestMode = ""
+            detailRows = []; detailSource = ({}); filter = "all"
+            listScroll = 0; offset = 0; total = 0; listMessage = ""; reviewMessage = ""
+        }
+        function sourceFor(sid) {
+            for (var i = 0; i < allSources.length; ++i)
+                if (allSources[i].id === sid) return allSources[i]
+            return null
+        }
+        function rememberDetail() {
+            if (!detailOpen) return
+            var next = copyMap(trackStates)
+            var key = "id:" + manualSource
+            var prior = next[key] || {}
+            next[key] = {rows: detailRows, query: manualQuery.text, mode: searchMode,
+                         scroll: detailList.contentY, message: reviewMessage, autoRows: prior.autoRows || []}
+            trackStates = next
+        }
+        function openTrack(sid) {
+            if (searchBusy) return
+            var src = sourceFor(sid)
+            if (!src) return
+            if (detailOpen) rememberDetail()
+            else { listScroll = replacementList.contentY; listMessage = reviewMessage }
+            manualSource = sid
+            detailSource = src
+            var state = trackStates["id:" + sid]
+            searchMode = state ? state.mode : "auto"
+            manualQuery.text = state ? state.query : src.title + " " + src.artist
+            detailRows = state ? state.rows : []
+            // A persisted choice remains visible even if no catalogue query was made.
+            var selected = approvedRows["id:" + sid]
+            if (selected && !detailRows.some(function(r) { return r.candidate.id === selected.candidate.id }))
+                detailRows = [selected].concat(detailRows)
+            reviewMessage = state ? state.message : "Choose AUTO SEARCH, MANUAL SEARCH or TIDAL LINK."
+            var y = state ? state.scroll : 0
+            Qt.callLater(function() {
+                if (manualSource !== sid) return
+                detailList.forceLayout()
+                detailList.contentY = Math.max(detailList.originY, Math.min(y, detailList.originY + Math.max(0, detailList.contentHeight-detailList.height)))
+            })
+        }
+        function backToList() {
+            if (searchBusy || !detailOpen) return
+            rememberDetail()
+            manualSource = ""; detailRows = []; detailSource = ({})
+            reviewMessage = listMessage
+            Qt.callLater(function() {
+                if (detailOpen) return
+                replacementList.forceLayout()
+                replacementList.contentY = Math.max(replacementList.originY, Math.min(listScroll, replacementList.originY + Math.max(0, replacementList.contentHeight-replacementList.height)))
+            })
+        }
+        function moveTrack(delta) {
+            var i = trackIndex + delta
+            if (!searchBusy && i >= 0 && i < allSources.length) openTrack(allSources[i].id)
+        }
+        function searchPage(n) {
+            if (searchBusy) return
+            manualSource = ""; requestSource = ""; requestMode = ""
+            if (pageCache["p:" + n]) {
+                var page = pageCache["p:" + n]
+                reviewRows = page.rows; reviewMessage = page.message; offset = n
+                listMessage = reviewMessage
+                return
+            }
+            searchBusy = true; reviewMessage = "Searching catalogue..."
+            reviewHasApproved = waves.hasApprovedReplacements(qid)
+            waves.findReplacements(qid, n)
+        }
+        function searchDetail() {
+            if (!detailOpen || searchBusy) return
+            var query = searchMode === "auto" ? "" : manualQuery.text.trim()
+            if (searchMode !== "auto" && !query) return
+            if (searchMode === "link" && !(/^[0-9]{1,20}$/.test(query) || /^https:\/\//i.test(query))) {
+                reviewMessage = "Paste an official TIDAL track URL or numeric track ID."
+                return
+            }
+            if (searchMode === "manual" && /:\/\//.test(query)) {
+                reviewMessage = "Use TIDAL LINK for a track URL."
+                return
+            }
+            rememberDetail()
+            requestSource = manualSource; requestMode = searchMode
+            searchBusy = true; reviewMessage = "Searching catalogue..."
+            waves.findReplacements(qid, offset, manualSource, query)
+        }
+        function showFor(q) {
+            var snapshot = waves.replacementSnapshot(q)
+            var key = snapshot.key || ("job:" + q)
+            var reuse = sessionKey === key && allSources.length > 0
+            if (!reuse) {
+                resetSession()
+                sessionKey = key
+            }
+            qid = q
+            if (snapshot.sources && snapshot.sources.length) {
+                allSources = snapshot.sources
+                total = allSources.length
+                var selected = {}
+                var chosen = {}
+                for (var sid in snapshot.approved) {
+                    var r = snapshot.approved[sid]
+                    selected["id:" + sid] = r.candidate.id
+                    chosen["id:" + sid] = {source: sourceFor(sid), candidate: r.candidate, approved: true,
+                        manualOverride: !!r.manual, note: r.manual ? "Previously approved manual choice" : "Previously approved"}
+                }
+                approvedBySource = selected; approvedRows = chosen
+            }
+            manualSource = ""; detailRows = []; detailSource = ({})
+            searchBusy = false
+            reviewHasApproved = waves.hasApprovedReplacements(q)
+            replacementDialog.open()
+            if (reuse) {
+                reviewMessage = listMessage
+                Qt.callLater(function() {
+                    replacementList.forceLayout()
+                    replacementList.contentY = Math.max(replacementList.originY, Math.min(listScroll, replacementList.originY + Math.max(0, replacementList.contentHeight-replacementList.height)))
+                })
+            } else searchPage(0)
+        }
+        function acceptResults(rows, message, resultOffset, resultTotal) {
+            var states = copyMap(trackStates)
+            var selected = copyMap(approvedBySource)
+            var chosen = copyMap(approvedRows)
+            var grouped = {}
+            var sources = allSources.slice()
+            var seen = {}
+            for (var j = 0; j < sources.length; ++j) seen["id:" + sources[j].id] = true
+            for (var i = 0; i < rows.length; ++i) {
+                var r = rows[i]
+                var key = "id:" + r.source.id
+                if (requestSource && r.source.id !== requestSource) continue
+                if (!grouped[key]) grouped[key] = []
+                grouped[key].push(r)
+                if (!seen[key]) { sources.push(r.source); seen[key] = true }
+                if (r.approved && r.candidate.id) { selected[key] = r.candidate.id; chosen[key] = r }
+            }
+            if (requestSource) {
+                var sid = requestSource
+                var current = grouped["id:" + sid] || []
+                var prior = states["id:" + sid] || {}
+                var saved = chosen["id:" + sid]
+                if (saved && !current.some(function(r) { return r.candidate.id === saved.candidate.id }))
+                    current = [saved].concat(current)
+                states["id:" + sid] = {rows: current, query: manualQuery.text, mode: requestMode,
+                    scroll: 0, message: message, autoRows: requestMode === "auto" ? current : (prior.autoRows || [])}
+                if (manualSource === sid) { detailRows = current; detailList.positionViewAtBeginning() }
+            } else {
+                for (var g in grouped) {
+                    var previous = states[g]
+                    if (previous && previous.mode !== "auto") {
+                        states[g] = {rows: previous.rows, query: previous.query, mode: previous.mode,
+                            scroll: previous.scroll, message: previous.message, autoRows: grouped[g]}
+                    } else {
+                        states[g] = {rows: grouped[g], autoRows: grouped[g], mode: "auto",
+                            query: grouped[g][0].source.title + " " + grouped[g][0].source.artist,
+                            scroll: 0, message: message}
+                    }
+                }
+                reviewRows = rows; offset = resultOffset; total = resultTotal
+                var pages = copyMap(pageCache)
+                // Transient catalogue failures are not cached as successful pages.
+                if (rows.length && message.indexOf("error") < 0 && message.indexOf("cancel") < 0)
+                    pages["p:" + resultOffset] = {rows: rows, message: message}
+                pageCache = pages
+                listMessage = message
+            }
+            allSources = sources; trackStates = states
+            approvedBySource = selected; approvedRows = chosen
+            reviewMessage = message
+            reviewHasApproved = waves.hasApprovedReplacements(qid)
+            requestSource = ""; requestMode = ""; searchBusy = false
+        }
+        // A virtualized full source list, independent of the detail results.
+        // For each source display its approved choice, otherwise the best result.
+        readonly property var mainRows: {
+            var out = []
+            for (var i = 0; i < allSources.length; ++i) {
+                var s = allSources[i], key = "id:" + s.id
+                if (filter !== "all") {
+                    var isApproved = !!approvedBySource[key]
+                    if (filter === "approved" && !isApproved || filter === "unresolved" && isApproved) continue
+                }
+                out.push({source: s, candidate: {}, note: "Not searched — open track to review"})
+            }
+            return out
+        }
+        onClosed: {
+            if (!searchBusy) {
+                if (detailOpen) rememberDetail()
+                else { listScroll = replacementList.contentY; listMessage = reviewMessage }
+            }
+            qid = -1
+            waves.cancelReplacementSearch()
+            searchBusy = false; requestSource = ""; requestMode = ""
+            manualSource = ""; detailRows = []; detailSource = ({})
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true; textFormat: Text.PlainText; color: root.textHi
+                    text: "MISSING " + replacementDialog.total + "  ·  APPROVED " + replacementDialog.approvedCount + "  ·  UNRESOLVED " + Math.max(0, replacementDialog.total-replacementDialog.approvedCount)
+                }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "ALL"; primary: replacementDialog.filter === "all"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "all" }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "UNRESOLVED"; primary: replacementDialog.filter === "unresolved"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "unresolved" }
+                SpecBtn { visible: !replacementDialog.detailOpen; label: "APPROVED"; primary: replacementDialog.filter === "approved"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.filter = "approved" }
+            }
+            Text {
+                Layout.fillWidth: true; Layout.preferredHeight: 34; wrapMode: Text.WordWrap
+                color: root.textHi; font.family: root.uiFont; verticalAlignment: Text.AlignVCenter
+                textFormat: Text.PlainText; text: replacementDialog.reviewMessage
+            }
+            Text {
+                Layout.fillWidth: true; visible: !replacementDialog.detailOpen; wrapMode: Text.WordWrap
+                color: root.textLo; font.family: root.uiFont; textFormat: Text.PlainText
+                text: "Approvals are local to this playlist/account. No edits to TIDAL. Search batches are explicit; navigation uses cached metadata."
+            }
+            RowLayout {
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
+                SpecBtn { objectName: "customReplacementAllTracks"; label: "ALL TRACKS"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.backToList() }
+                Item { Layout.fillWidth: true }
+                SpecBtn { objectName: "customPreviousTrack"; label: "PREVIOUS TRACK"; enabled: !replacementDialog.searchBusy && replacementDialog.trackIndex > 0; onClicked: replacementDialog.moveTrack(-1) }
+                Text { textFormat: Text.PlainText; color: root.textHi; text: (replacementDialog.trackIndex+1) + " / " + replacementDialog.allSources.length }
+                SpecBtn { objectName: "customNextTrack"; label: "NEXT TRACK"; enabled: !replacementDialog.searchBusy && replacementDialog.trackIndex >= 0 && replacementDialog.trackIndex+1 < replacementDialog.allSources.length; onClicked: replacementDialog.moveTrack(1) }
+            }
+            Rectangle {
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true; Layout.preferredHeight: 68
+                radius: 8; color: root.surface2; border.color: root.border1
+                ColumnLayout {
+                    anchors.fill: parent; anchors.margins: 8; spacing: 2
+                    Text { text: "ORIGINAL TRACK"; color: root.textLo; font.pixelSize: 11 }
+                    Text {
+                        Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
+                        text: (replacementDialog.detailSource.artist || "") + " — " + (replacementDialog.detailSource.title || "")
+                        ToolTip.visible: detailOriginalHover.hovered && truncated
+                        ToolTip.text: text
+                        HoverHandler { id: detailOriginalHover }
+                    }
+                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo; text: (replacementDialog.detailSource.duration || 0) + " s · " + (replacementDialog.detailSource.album || "") + " · ID " + (replacementDialog.detailSource.id || "") }
+                }
+            }
+            RowLayout {
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
+                SpecBtn { objectName: "customReplacementAutoMode"; label: "AUTO SEARCH"; primary: replacementDialog.searchMode === "auto"; enabled: !replacementDialog.searchBusy; onClicked: replacementDialog.searchMode = "auto" }
+                SpecBtn { objectName: "customReplacementManualMode"; label: "MANUAL SEARCH"; primary: replacementDialog.searchMode === "manual"; enabled: !replacementDialog.searchBusy; onClicked: { if (replacementDialog.searchMode === "link") manualQuery.text = replacementDialog.detailSource.title + " " + replacementDialog.detailSource.artist; replacementDialog.searchMode = "manual"; manualQuery.forceActiveFocus() } }
+                SpecBtn { objectName: "customReplacementLinkMode"; label: "TIDAL LINK"; primary: replacementDialog.searchMode === "link"; enabled: !replacementDialog.searchBusy; onClicked: { if (replacementDialog.searchMode !== "link") manualQuery.text = ""; replacementDialog.searchMode = "link"; manualQuery.forceActiveFocus() } }
+                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
+                visible: replacementDialog.detailOpen; Layout.fillWidth: true
+                TextField {
+                    id: manualQuery
+                    objectName: "customReplacementManualQuery"
+                    Layout.fillWidth: true
+                    placeholderText: replacementDialog.searchMode === "link" ? "Paste TIDAL track URL" : "Artist or track title"
+                    enabled: !replacementDialog.searchBusy && replacementDialog.searchMode !== "auto"
+                    selectByMouse: true
+                    onAccepted: replacementDialog.searchDetail()
+                }
+                SpecBtn {
+                    objectName: "customReplacementManualSearch"
+                    label: "SEARCH / REFRESH"
+                    enabled: !replacementDialog.searchBusy && (replacementDialog.searchMode === "auto" || !!manualQuery.text.trim())
+                    onClicked: replacementDialog.searchDetail()
+                }
+            }
+            ListView {
+                id: replacementList
+                objectName: "customReplacementList"
+                visible: !replacementDialog.detailOpen
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true; spacing: 6; model: replacementDialog.mainRows
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                delegate: replacementDelegate
+            }
+            ListView {
+                id: detailList
+                objectName: "customReplacementDetailList"
+                visible: replacementDialog.detailOpen
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true; spacing: 6; model: replacementDialog.detailRows
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                delegate: replacementDelegate
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                SpecBtn { objectName: "customPreviousReplacement"; visible: !replacementDialog.detailOpen; label: "PREVIOUS BATCH"; enabled: !replacementDialog.searchBusy && replacementDialog.offset > 0; onClicked: replacementDialog.searchPage(Math.max(0, replacementDialog.offset-20)) }
+                SpecBtn { objectName: "customNextReplacement"; visible: !replacementDialog.detailOpen; label: "NEXT BATCH"; enabled: !replacementDialog.searchBusy && replacementDialog.offset+20 < replacementDialog.total; onClicked: replacementDialog.searchPage(replacementDialog.offset+20) }
+                Item { Layout.fillWidth: true }
+                SpecBtn {
+                    objectName: "customDownloadApproved"
+                    primary: true
+                    label: "DOWNLOAD APPROVED"
+                    opacity: enabled ? 1 : 0.4
+                    enabled: !replacementDialog.searchBusy && replacementDialog.reviewHasApproved
+                    onClicked: {
+                        if (waves.downloadApprovedReplacements(replacementDialog.qid)) {
+                            // A new download creates a new ledger; no stale results.
+                            replacementDialog.resetSession()
+                            replacementDialog.close()
+                        } else replacementDialog.reviewMessage = "Cannot start now. Finish active downloads or reopen this playlist."
+                    }
+                }
+            }
+        }
+        Component {
+            id: replacementDelegate
+            Rectangle {
+                required property var modelData
+                // Keep the all-tracks model stable while approval or detail
+                // results change. Only bindings on this delegate update.
+                readonly property var shownRow: {
+                    if (ListView.view === detailList) return modelData
+                    var key = "id:" + modelData.source.id
+                    var chosen = replacementDialog.approvedRows[key]
+                    var state = replacementDialog.trackStates[key]
+                    return chosen || (state && state.rows.length ? state.rows[0] : modelData)
+                }
+                width: ListView.view.width
+                height: 146
+                radius: 8; color: root.surface2
+                border.width: 1; border.color: root.border1
+                RowLayout {
+                    anchors.fill: parent; anchors.margins: 9; spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
+                            text: shownRow.source.artist + " — " + shownRow.source.title
+                            ToolTip.visible: originalHover.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: originalHover }
+                        }
+                        Text {
+                            Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
+                            text: "Original " + modelData.source.id + " · " + shownRow.source.duration + " s"
+                        }
+                        Text {
+                            Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textHi
+                            objectName: "customReplacementCandidateCredits"
+                            text: shownRow.candidate.id ? shownRow.candidate.artist + " — " + shownRow.candidate.title : "No candidate"
+                            ToolTip.visible: candidateHover.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: candidateHover }
+                        }
+                        Text {
+                            Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
+                            text: shownRow.candidate.id ? "Candidate " + shownRow.candidate.id + " · " + shownRow.candidate.duration + " s · " + shownRow.candidate.album : ""
+                            ToolTip.visible: candidateInfoHover.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: candidateInfoHover }
+                        }
+                        Text {
+                            Layout.fillWidth: true; textFormat: Text.PlainText; elide: Text.ElideRight; color: root.textLo
+                            text: shownRow.note
+                            ToolTip.visible: noteHover.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: noteHover }
+                        }
+                    }
+                    SpecBtn {
+                        objectName: "customReplacementOpenTrack"
+                        label: "REVIEW"
+                        visible: !replacementDialog.detailOpen
+                        enabled: !replacementDialog.searchBusy
+                        Layout.preferredWidth: 105
+                        onClicked: replacementDialog.openTrack(modelData.source.id)
+                    }
+                    SpecBtn {
+                        objectName: "customApproveCandidate"
+                        property string sourceId: modelData.source.id
+                        property string candidateId: shownRow.candidate.id || ""
+                        property bool approvedNow: replacementDialog.isCandidateApproved(sourceId, candidateId)
+                        visible: !!candidateId && (replacementDialog.detailOpen || !shownRow.manualOverride || approvedNow)
+                        enabled: !replacementDialog.searchBusy && (approvedNow || !shownRow.blocked)
+                        Layout.preferredWidth: shownRow.manualOverride && !approvedNow ? 150 : 100
+                        primary: !approvedNow
+                        danger: approvedNow
+                        label: approvedNow ? "REVOKE" : (shownRow.manualOverride ? "APPROVE MANUALLY" : "APPROVE")
+                        onClicked: replacementDialog.setCandidateApproval(sourceId, candidateId, !approvedNow, !!shownRow.manualOverride, shownRow)
+                    }
+                }
+            }
+        }
+    }
+    Connections {
+        target: waves
+        function onReplacementResults(qid, rows, message, offset, total) {
+            if (replacementDialog.qid !== qid || !replacementDialog.searchBusy) return
+            replacementDialog.acceptResults(rows, message, offset, total)
+        }
+        function onLoggedInChanged() {
+            if (!waves.loggedIn) {
+                replacementDialog.resetSession()
+                if (replacementDialog.visible) replacementDialog.close()
+            }
+        }
+    }

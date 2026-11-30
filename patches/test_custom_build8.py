@@ -128,3 +128,165 @@ def test_symlink_mode_cannot_skip_missing_target(tmp_path):
     td._track_dir_path=lambda *a: pytest.fail("Foreign track directory cannot authorize skip")
     result=td._prepare_file_paths_and_skip_logic(fake_media(17),"target",None,0,0)
     assert result[2:]==(False,False)
+
+
+def test_repeat_playlist_reads_new_members_and_keeps_existing_files(tmp_path, monkeypatch):
+    from waves.helper import tidal as helper
+
+    class MutablePlaylist:
+        def __init__(self):
+            self.members = [fake_media(17)]
+            self.offsets = []
+        def tracks(self, limit, offset):
+            self.offsets.append(offset)
+            return self.members[offset:offset + limit]
+
+    playlist = MutablePlaylist()
+    monkeypatch.setattr(helper, "Playlist", MutablePlaylist)
+    td = make_download(tmp_path)
+    monkeypatch.setattr(engine, "read_item_id", lambda path: Path(path).stem)
+    calls = []
+
+    def fake_item(self, file_template, *, media, event_stop=None, **kwargs):
+        p, _ = self._destination_path(media, file_template, None, 0, 0)
+        calls.append(media.id)
+        return True, put(p)
+
+    monkeypatch.setattr(engine.Download, "item", fake_item)
+    for media in helper.items_results_all(playlist, videos_include=False):
+        assert td.item("playlist", media=media)[0]
+    old = tmp_path / "playlist" / "17.flac"
+    stamp = old.stat().st_mtime_ns
+    playlist.members.append(fake_media(18))
+    # A new explicit missing-only job in the same process re-enumerates
+    # membership from offset zero, rather than reusing the completed list.
+    for media in helper.items_results_all(playlist, videos_include=False):
+        assert td.item("playlist", media=media)[0]
+    assert playlist.offsets == [0, 100, 0, 100]
+    assert calls == [17, 18]
+    assert old.stat().st_mtime_ns == stamp
+    assert (tmp_path / "playlist" / "18.flac").is_file()
+
+
+def test_completed_playlist_reopens_real_download_button(tmp_path):
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(tmp_path),
+               XDG_CONFIG_HOME=str(tmp_path),
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    proc = subprocess.run([sys.executable, __file__, "--repeat-playlist-scenario"],
+                          env=env, capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def _repeat_playlist_scenario():
+    import sys
+    from PySide6.QtCore import QEventLoop, QTimer, QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine, QQmlEngine, QQmlExpression
+    from _qml_offline import PARK_LOGIN_QML, patch_offline
+    patch_offline()
+    from waves.waves_ui.app import _load_mono
+
+    app = QGuiApplication([])
+    app.setApplicationName("Waves")
+    app.setOrganizationName("Waves")
+    bridge = backend.WavesBridge(tidal=None)
+    engine_qml = QQmlApplicationEngine()
+    ctx = engine_qml.rootContext()
+    ctx.setContextProperty("waves", bridge)
+    ctx.setContextProperty("monoFont", _load_mono())
+    ctx.setContextProperty("uiFontFamily", app.font().family())
+    main = Path(backend.__file__).parent / "qml" / "Main.qml"
+    src = main.read_text(encoding="utf-8")
+    anchor = "ApplicationWindow {\n    id: root\n"
+    assert src.count(anchor) == 1
+    # Instantiate the production inline DownloadButton in an isolated
+    # fixture window. Its actual MouseArea handler and gate are unchanged.
+    fixture = '''
+    DownloadButton {
+        id: repeatPlaylistFixture
+        mediaId: "repeat-playlist-test"
+        label: "Download playlist"
+        visible: false
+        collectionCheck: false
+        onTap: function() { repeatPlaylistFixture.directTaps += 1 }
+        property int directTaps: 0
+    }
+'''
+    testqml = main.with_name("CustomRepeatPlaylistFixture.qml")
+    assert not testqml.exists()
+    warnings = []
+    engine_qml.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+    try:
+        testqml.write_text(src.replace(anchor, anchor + fixture, 1), encoding="utf-8")
+        engine_qml.load(QUrl.fromLocalFile(str(testqml)))
+        assert engine_qml.rootObjects(), warnings
+        root = engine_qml.rootObjects()[0]
+        def q(expr):
+            e = QQmlExpression(QQmlEngine.contextForObject(root), root, expr)
+            value = e.evaluate()
+            assert not e.hasError(), e.error().toString()
+            return value[0] if isinstance(value, tuple) else value
+        def settle(ms=80):
+            loop = QEventLoop()
+            QTimer.singleShot(ms, loop.quit)
+            loop.exec()
+        root.resize(1280, 820)
+        root.setVisible(True)
+        settle(250)
+        q("bootOverlay.done = true")
+        q("bootContentShown = 1")
+        q(PARK_LOGIN_QML)
+        q("termsGate.visible = false")
+        q("ffmpegGate.visible = false")
+        tap = '''(function() {
+            function area(item) {
+                if (item.objectName === "dbTapArea") return item
+                var kids = item.children || []
+                for (var i = 0; i < kids.length; ++i) {
+                    var found = area(kids[i])
+                    if (found) return found
+                }
+                return null
+            }
+            var a = area(repeatPlaylistFixture)
+            if (a) a.clicked(null)
+            return !!a
+        })()'''
+        # Ownership is deliberately false: the registry may be partial,
+        # not yet populated, or no longer describe the modified playlist.
+        assert not q("repeatPlaylistFixture.owned")
+        for state in ("queued", "preparing", "running"):
+            bridge.downloadState.emit("repeat-playlist-test", state)
+            settle()
+            assert q(tap)
+            assert not q("libraryClaimGate.shown"), state
+            assert q("repeatPlaylistFixture.directTaps") == 0
+        bridge.downloadState.emit("repeat-playlist-test", "done")
+        settle()
+        assert q('repeatPlaylistFixture.st === "done"')
+        assert q(tap)
+        assert q("libraryClaimGate.shown")
+        assert q("libraryClaimGate.isOwned")
+        assert q('libraryClaimGate.card.kind === "playlist"')
+        assert q('libraryClaimGate.albumId === "repeat-playlist-test"')
+        q("libraryClaimGate.shown = false")
+        settle()
+        # Multiple reopens without restarting or resetting the history.
+        assert q(tap)
+        assert q("libraryClaimGate.shown")
+        assert q("repeatPlaylistFixture.directTaps") == 0
+        q("libraryClaimGate.shown = false")
+        assert not warnings, warnings
+        bridge.shutdown()
+    finally:
+        testqml.unlink(missing_ok=True)
+    print("PASS: terminal playlist reopens real missing/redownload gate; active jobs remain guarded")
+
+
+if __name__ == "__main__":
+    import sys
+    assert sys.argv[1] == "--repeat-playlist-scenario"
+    _repeat_playlist_scenario()

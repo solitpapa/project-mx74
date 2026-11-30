@@ -76,6 +76,69 @@ edit("waves/waves_ui/qml/Main.qml", '" CUSTOM · BUILD 11 R2"', '" CUSTOM · BUI
 # History pagination: recheck after the previous page has been applied.
 edit("waves/waves_ui/qml/Main.qml", "            root.historyReady = true\n        }\n        // One entry was written, or (\"\") the list was cleared.", "            root.historyReady = true\n            // A layout or scroll event may have happened while the previous\n            // request was busy. Re-evaluate once after the model/layout update.\n            // The existing near-end and in-flight guards prevent duplicate loads.\n            Qt.callLater(function() {\n                if (root.historyShown) root.libMaybeLoadMore(libHistoryList, \"history\")\n            })\n        }\n        // One entry was written, or (\"\") the list was cleared.")
 
+# History performance: batch insert emits one Qt rowsInserted notification
+# instead of one per row (Qt 6.11.3 QQmlListModel::append supports JS arrays).
+# Keep the in-flight flag set throughout model mutation to prevent reentrant
+# pagination from contentHeightChanged. Re-evaluate only after the commit.
+edit("waves/waves_ui/qml/Main.qml",
+     '            if (root.libraryCategory === "history") root.libLoadingMore = false\n            if (offset === 0)',
+     '            if (root.libraryCategory === "history") root.libLoadingMore = true\n            if (offset === 0)')
+edit("waves/waves_ui/qml/Main.qml",
+     '                root.appendPlain(libHistoryModel, items.filter(function(it) { return !have[it.id] }))',
+     '                var additions = items.filter(function(it) { return !have[it.id] })\n                if (additions.length) {\n                    root.historyPendingRows = additions\n                    root.historyPendingMore = more\n                    root.libCatHasMore["history"] = true\n                    historyPageCommit.start()\n                    return\n                }')
+edit("waves/waves_ui/qml/Main.qml",
+     '            root.historyReady = true\n            // A layout or scroll event',
+     '            root.historyReady = true\n            if (root.libraryCategory === "history") root.libLoadingMore = false\n            // A layout or scroll event')
+# Pace model updates across separate event-loop turns. Cancel pending rows
+# when the filter/reset requests page zero. The history-specific guard also
+# prevents a navigation away/back from accidentally starting a second page.
+edit("waves/waves_ui/qml/Main.qml",
+     '    property bool historyReady: false\n',
+     '''    property bool historyReady: false
+    property var historyPendingRows: []
+    property bool historyPendingMore: false
+    Timer {
+        id: historyPageCommit
+        interval: 16
+        repeat: true
+        onTriggered: {
+            var pending = root.historyPendingRows
+            if (pending.length) {
+                var chunk = pending.slice(0, 8)
+                root.historyPendingRows = pending.slice(8)
+                libHistoryModel.append(chunk)
+            }
+            if (!root.historyPendingRows.length) {
+                stop()
+                // Publish end-of-list only after ALL rows of the page exist.
+                root.libCatHasMore["history"] = root.historyPendingMore
+                root.historyReady = true
+                if (root.libraryCategory === "history") root.libLoadingMore = false
+                Qt.callLater(function() {
+                    if (root.historyShown) root.libMaybeLoadMore(libHistoryList, "history")
+                })
+            }
+        }
+    }
+''')
+edit("waves/waves_ui/qml/Main.qml",
+     '    function historyLoad(offset, limit) { waves.loadHistory(offset, historyKind, historyOldest, limit || 0, historyQuery.trim()) }',
+     '''    function historyLoad(offset, limit) {
+        if (offset === 0) {
+            historyPageCommit.stop()
+            historyPendingRows = []
+            historyPendingMore = false
+        }
+        waves.loadHistory(offset, historyKind, historyOldest, limit || 0, historyQuery.trim())
+    }''')
+edit("waves/waves_ui/qml/Main.qml",
+     '        if (cat !== root.libraryCategory || !root.libCatHasMore[cat] || root.libLoadingMore) return\n',
+     '        if (cat !== root.libraryCategory || !root.libCatHasMore[cat] || root.libLoadingMore) return\n        if (cat === "history" && (historyPageCommit.running || root.historyPendingRows.length)) return\n')
+# Only history delegates are affected; no catalogue paging changes.
+edit("waves/waves_ui/qml/Main.qml",
+     '                    cat: "history"; model: libHistoryModel\n                    delegate: HistoryRow {',
+     '                    cat: "history"; model: libHistoryModel\n                    cacheBuffer: 320\n                    delegate: HistoryRow {')
+
 # Build 14: original-version suffix and reordered full credits; no extra calls.
 edit("waves/custom_replacements.py", "def match(source, candidate):\n    \"\"\"Strict title/credit, known close duration, no contradictory ISRC.\n    Matching catalogue fields are evidence, not proof of identical audio.\"\"\"\n    if not source.get(\"id\") or not candidate.get(\"id\") or source[\"id\"] == candidate[\"id\"]:\n        return False\n    if not norm(source.get(\"title\")) or not norm(source.get(\"artist\")):\n        return False\n    if norm(source[\"title\"]) != norm(candidate.get(\"title\")):\n        return False\n    if norm(source[\"artist\"]) != norm(candidate.get(\"artist\")):\n        return False\n    a, b = seconds(source.get(\"duration\")), seconds(candidate.get(\"duration\"))\n    if not a or not b or abs(a-b) > 2:\n        return False\n    x, y = source.get(\"isrc\"), candidate.get(\"isrc\")\n    return not (x and y and norm(x) != norm(y))\n", "def title_key(value):\n    \"\"\"Ignore ONLY an explicit original-version suffix, never named mixes.\"\"\"\n    title = norm(value)\n    for suffix in (\"(original mix)\", \"(original version)\", \"(original)\",\n                   \"[original mix]\", \"[original version]\", \"[original]\"):\n        if title.endswith(\" \" + suffix):\n            return title[:-len(suffix)].strip()\n    return title\n\ndef artist_key(value):\n    # Catalogue credits are joined by comma+space by name_builder_artist.\n    # Do not split ampersands, 'feat.' or other parts of a credited name.\n    return frozenset(norm(a) for a in str(value or \"\").split(\", \") if norm(a))\n\ndef rejection_reason(source, candidate):\n    if not source.get(\"id\") or not candidate.get(\"id\") or source[\"id\"] == candidate[\"id\"]:\n        return \"same-or-missing-id\"\n    if not title_key(source.get(\"title\")) or title_key(source.get(\"title\")) != title_key(candidate.get(\"title\")):\n        return \"title-or-version\"\n    if not artist_key(source.get(\"artist\")) or artist_key(source.get(\"artist\")) != artist_key(candidate.get(\"artist\")):\n        return \"artist-credits\"\n    a, b = seconds(source.get(\"duration\")), seconds(candidate.get(\"duration\"))\n    if not a or not b or abs(a-b) > 2:\n        return \"duration\"\n    x, y = norm(source.get(\"isrc\")), norm(candidate.get(\"isrc\"))\n    if x and y and x != y:\n        return \"isrc-conflict\"\n    return \"\"\n\ndef match(source, candidate):\n    \"\"\"Conservative metadata match, still requiring individual approval.\"\"\"\n    return not rejection_reason(source, candidate)\n\ndef search_query(source):\n    # Keep one bounded catalogue lookup per source. Use the neutral title\n    # and first credit rather than requiring every compilation credit in\n    # the search string; the full set is still checked before approval.\n    title = str(source.get(\"title\") or \"\").strip()\n    for suffix in (\"(original mix)\", \"(original version)\", \"(original)\",\n                   \"[original mix]\", \"[original version]\", \"[original]\"):\n        if title.casefold().endswith(\" \" + suffix):\n            title = title[:-len(suffix)].strip()\n            break\n    artist = str(source.get(\"artist\") or \"\").split(\", \", 1)[0].strip()\n    return (title + \" \" + artist).strip()[:99]\n\ndef rank(source, candidate):\n    # Identical known ISRC and duration take precedence, then exact title.\n    x, y = norm(source.get(\"isrc\")), norm(candidate.get(\"isrc\"))\n    return (0 if x and x == y else 1,\n            abs(seconds(source.get(\"duration\")) - seconds(candidate.get(\"duration\"))),\n            0 if norm(source.get(\"title\")) == norm(candidate.get(\"title\")) else 1)\n\n")
 edit("waves/waves_ui/backend.py", "                    result = session.search((source[\"title\"] + \" \" + source[\"artist\"])[:99],\n                                            models=[Track], limit=10)", "                    result = session.search(_replacement.search_query(source),\n                                            models=[Track], limit=20)")
@@ -109,6 +172,15 @@ edit("waves/custom_replacements.py", "def rank(source, candidate):\n    # Identi
 edit("waves/waves_ui/backend.py", "\"note\": \"ISRC agrees\" if source[\"isrc\"] and candidate[\"isrc\"] else \"ISRC not confirmed\"", "\"note\": _replacement.review_note(source, candidate)")
 edit("waves/waves_ui/backend.py", "                    logger.info(\"Replacement review: %d candidates, rejection counts=%s\",\n                                len(candidates), rejected)", "                    logger.info(\"Replacement review source=%s: %d candidates, rejection counts=%s\",\n                                source[\"id\"], len(candidates), rejected)")
 
+# A completed playlist is a historical run, not a proof of current membership.
+# Keep the done badge but allow a fresh explicit request even when ownership
+# is cold, partial, or invalidated. Running/preparing/queued remain guarded.
+edit("waves/waves_ui/qml/Main.qml",
+     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && owned && ownGateKind !== "" && mediaId !== ""',
+     '        readonly property bool canRedownload: (liveSt === "" || liveSt === "done") && owned && ownGateKind !== "" && mediaId !== ""\n            || (ownGateKind === "playlist" && liveSt === "done" && mediaId !== "")')
+# The existing playlist download engine enumerates .tracks/.items on each job;
+# no additional polling, requests, or restart are needed. Do not cache those
+# results for a new job or relax the active-job duplicate guard.
 git("add", "waves")
 git("diff", "--cached", "--check")
 paths = set(git("diff", "--cached", "--name-only", NEW).splitlines())
