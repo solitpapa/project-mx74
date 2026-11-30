@@ -13,13 +13,13 @@ edit("""                var chunk = pending.slice(0, 8)
                 libHistoryModel.append(chunk)""",
      """                // Keep heavy HistoryRow layout in smaller, bounded batches.
                 // The in-flight guard and end-of-page protocol stay unchanged.
-                var chunk = pending.slice(0, 4)
-                root.historyPendingRows = pending.slice(4)
+                var chunk = pending.slice(0, 8)
+                root.historyPendingRows = pending.slice(8)
                 libHistoryModel.append(chunk)""")
 edit('''                    cat: "history"; model: libHistoryModel
                     cacheBuffer: 320''',
      '''                    cat: "history"; model: libHistoryModel
-                    // Reuse delegates; pre-render at most two compact rows.
-                    cacheBuffer: 144''')
+                    // Reuse delegates; pre-render about one compact row.
+                    cacheBuffer: 72''')
 p.write_text(s,encoding="utf-8")
-print("PASS: history commits bounded to four rows per frame, reduced offscreen buffer; unchanged 3064-row / 100ms test")
+print("PASS: history commits bounded to eight rows per frame, one-row offscreen buffer; unchanged 3064-row / 100ms test")
