@@ -222,6 +222,12 @@ print("PASS: new Clear links QML IDs unique")
 # B21 intentionally adds exactly one modal scrim. Keep upstream's
 # opacity/color checks untouched and extend the exact inventory by one.
 edit("tests/test_qml_color_literals.py", "    assert len(scrims) == 20, f\"expected the 20 modal scrims, found {len(scrims)}\"", "    assert len(scrims) == 21, f\"expected the 21 modal scrims (including Clear links), found {len(scrims)}\"")
+# B21: leave the exact 3064-row, unique-ID and <100ms event-loop
+# acceptance test unchanged. Reduce expensive HistoryRow layout work
+# from eight to four rows per GUI tick; preserve in-flight/page protocol,
+# cacheBuffer and the total page-size/ordering semantics.
+edit(qml, "                var chunk = pending.slice(0, 8)\n                root.historyPendingRows = pending.slice(8)\n                libHistoryModel.append(chunk)", "                var chunk = pending.slice(0, 4)\n                root.historyPendingRows = pending.slice(4)\n                libHistoryModel.append(chunk)")
+print("PASS: history commits bounded to four rows per GUI tick; unchanged 3064-row / 100ms acceptance")
 # Extend the established paste scenario: same real QML, modal cancellation
 # and approval; no live account and no queue/file mutation.
 edit("tests/test_search_paste_autosearch.py",
