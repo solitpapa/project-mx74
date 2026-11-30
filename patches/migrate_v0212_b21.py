@@ -3,6 +3,7 @@
 Copy upstream-only files byte-for-byte; apply every changed hunk in shared files
 without losing any B20 code. Fail closed on unexpected source or ambiguity."""
 import ast
+import os
 import pathlib
 import re
 import subprocess
@@ -74,6 +75,13 @@ def apply_shared(path):
     p.write_text(s,encoding="utf-8")
     print("Integrated every upstream hunk:",path)
 
+# Preserve diagnostic-only snapshots outside the source tree on the runner.
+# They are never packaged or used as a passing substitute for B21.
+snapshot_dir = pathlib.Path(os.environ["RUNNER_TEMP"])/"waves-b21-qml-isolation" if os.environ.get("RUNNER_TEMP") else None
+if snapshot_dir:
+    snapshot_dir.mkdir(parents=True,exist_ok=True)
+    (snapshot_dir/"b20-main.qml").write_bytes((root/"waves/waves_ui/qml/Main.qml").read_bytes())
+    (snapshot_dir/"b20-diagnostics.py").write_bytes((root/"waves/waves_ui/diagnostics.py").read_bytes())
 shared={"waves/waves_ui/backend.py","waves/waves_ui/diagnostics.py","waves/waves_ui/qml/Main.qml"}
 changed=git("diff","--name-only",BASE,TARGET).decode().splitlines()
 assert len(changed)==19 and shared.issubset(changed),changed
@@ -104,6 +112,8 @@ edit("waves/waves_ui/backend.py",
             del self._own_cache[oldest]''')
 
 qml="waves/waves_ui/qml/Main.qml"
+if snapshot_dir:
+    (snapshot_dir/"upstream-only-main.qml").write_bytes((root/qml).read_bytes())
 edit(qml,'title: "Waves Custom · Build 20"','title: "Waves Custom · Build 21"')
 edit(qml,'" CUSTOM · BUILD 20"','" CUSTOM · BUILD 21"')
 edit("tests/test_custom_build10.py",'Waves Custom · Build 20','Waves Custom · Build 21')
@@ -121,44 +131,84 @@ edit(qml,'''        searchField.text = ""
         }
         if (!searchBox.isTidalUrl(searchField.text)) searchField.text = ""
         trackCache = ({}); resetExpandedAlbums({})''')
-edit(qml,'''    id: root
-    Dialog {
-        id: replacementDialog''',
-'''    id: root
-    Dialog {
-        id: customClearLinksDialog
-        objectName: "customClearLinksDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        closePolicy: Popup.NoAutoClose
-        title: "Clear links?"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
-            text: "Clear the TIDAL link from the search field? Downloads and files are not affected."
-            wrapMode: Text.WordWrap
-            implicitWidth: 350
-            color: root.textHi
+# Reuse the established history/settings confirmation-overlay pattern.
+# A second eagerly constructed Qt Dialog with standardButtons was added
+# in B21; remove it from startup. The independent startup tests will
+# decide whether that was the cause, rather than assuming it.
+edit(qml,'''    // CLEAR HISTORY on the Download history page: the list only, never a file.''',
+'''    // Clear only the search link, with the same confirmation pattern
+    // already used by the download-history and settings gates.
+    Rectangle {
+        id: customClearLinksGate
+        objectName: "customClearLinksGate"
+        anchors.fill: parent
+        property bool pending: false
+        property string linkAtOpen: ""
+        visible: pending
+        color: "#cc06070e"
+        function ask() {
+            if (searchDecoder.decoding || !searchBox.isTidalUrl(searchField.text)) return
+            linkAtOpen = searchField.text
+            pending = true
         }
-        background: Rectangle { color: root.surface; radius: 12; border.color: root.outline }
-        onAccepted: {
+        function dismiss() {
+            pending = false
+            linkAtOpen = ""
+        }
+        function clearConfirmed() {
+            var link = linkAtOpen
+            dismiss()
+            // Never clear a different link that arrived while confirming.
+            if (searchDecoder.decoding || searchField.text !== link || !searchBox.isTidalUrl(link)) return
             searchDecoder.submitPending = false
             searchDecoder.submitArmed = false
-            if (searchDecoder.decoding) searchDecoder.finish()
             searchField.clear()
         }
+        MouseArea { anchors.fill: parent; onClicked: customClearLinksGate.dismiss() }
+        Rectangle {
+            anchors.centerIn: parent; width: 460
+            implicitHeight: clCol.implicitHeight + 40
+            radius: 14; color: root.surface2; border.color: root.outline
+            MouseArea { anchors.fill: parent }
+            ColumnLayout {
+                id: clCol; anchors.centerIn: parent; width: parent.width - 40; spacing: 14
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; color: root.textHi; font.pixelSize: 18; font.bold: true; wrapMode: Text.WordWrap; text: "Clear the TIDAL link?" }
+                Text {
+                    textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    color: root.textLo; font.pixelSize: 13; lineHeight: 1.3
+                    text: "Only the search field will be cleared. Downloads and files are not affected."
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 4; spacing: 12
+                    SpecBtn {
+                        id: customClearLinksConfirm
+                        objectName: "customClearLinksConfirm"
+                        primary: true; label: "CLEAR LINK"
+                        onClicked: customClearLinksGate.clearConfirmed()
+                    }
+                    SpecBtn {
+                        id: customClearLinksCancel
+                        objectName: "customClearLinksCancel"
+                        label: "CANCEL"
+                        onClicked: customClearLinksGate.dismiss()
+                    }
+                }
+            }
+        }
     }
-    Dialog {
-        id: replacementDialog''')
+
+    // CLEAR HISTORY on the Download history page: the list only, never a file.''')
 edit(qml,'''                                PasteGlyph {
                                     id: pasteGlyph''',
 '''                                SpecBtn {
                                     id: customClearLinksButton
                                     objectName: "customClearLinksButton"
                                     label: "CLEAR LINKS"
-                                    visible: searchBox.isTidalUrl(searchDecoder.decoding ? searchDecoder._final : searchField.text)
+                                    Layout.alignment: Qt.AlignVCenter
+                                    compact: true
+                                    visible: searchField && searchDecoder && !searchDecoder.decoding && searchField.text !== "" && searchBox.isTidalUrl(searchField.text)
                                     enabled: !searchDecoder.decoding
-                                    onClicked: customClearLinksDialog.open()
+                                    onClicked: customClearLinksGate.ask()
                                 }
                                 PasteGlyph {
                                     id: pasteGlyph''')
@@ -174,14 +224,20 @@ edit("tests/test_search_paste_autosearch.py",
     settle(150)
     assert q("searchField.text") == link, "reopening Search discarded the link"
     assert q("customClearLinksButton.visible"), "explicit clear control missing"
-    q("customClearLinksDialog.open()")
+    seq = q("_searchSeq")
+    q("customClearLinksButton.clicked()")
     settle(100)
-    q("customClearLinksDialog.reject()")
+    assert q("customClearLinksGate.pending"), "confirmation did not open"
+    q("customClearLinksCancel.clicked()")
+    assert not q("customClearLinksGate.pending")
     assert q("searchField.text") == link, "cancel cleared the link"
-    q("customClearLinksDialog.open()")
+    q("customClearLinksButton.clicked()")
     settle(100)
-    q("customClearLinksDialog.accept()")
+    assert q("customClearLinksGate.pending")
+    q("customClearLinksConfirm.clicked()")
+    assert not q("customClearLinksGate.pending")
     assert q("searchField.text") == "", "confirmed clear did not clear the link"
+    assert q("_searchSeq") == seq, "clearing the link submitted a search"
 
     # 3. One-shot:''')
 # New tests for the explicit hard cap and 60-second grace.
