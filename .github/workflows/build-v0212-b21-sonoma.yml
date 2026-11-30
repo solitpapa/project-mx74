@@ -267,6 +267,8 @@ jobs:
           git rev-parse 'v0.2.12^{commit}' > ../UPSTREAM_COMMIT.txt
           poetry check --lock
           poetry run python -m compileall -q waves tests
+          # Isolate the exact prior failure before the other regression groups.
+          QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -x -o xfail_strict=true tests/test_b20_playlist_view.py::test_real_qml_playlist_controls 2>&1 | tee "$GITHUB_WORKSPACE/test-b21-qml-diagnostic.log"
           # Fail early on the new upstream integration and former blockers.
           QT_QPA_PLATFORM=offscreen poetry run python -m pytest -q -s -rs -x -o xfail_strict=true tests/test_b21_cache_bound.py tests/test_ownership_bridge.py tests/test_follow_shared.py tests/test_release_ties.py tests/test_releases_anchor.py tests/test_diagnostics_content_marking.py 2>&1 | tee "$GITHUB_WORKSPACE/test-b21-preflight.log"
           # Fail early on the actual two UI cases that blocked B20.
@@ -550,6 +552,7 @@ jobs:
             test-results-second.log
             test-ui-preflight.log
             test-b21-preflight.log
+            test-b21-qml-diagnostic.log
             output/SHA256SUMS.txt
             output/TECHNICAL_VALIDATION.txt
             output/SONOMA_FLOOR.txt
