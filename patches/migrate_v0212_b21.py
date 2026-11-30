@@ -167,11 +167,11 @@ edit(qml,'''    // CLEAR HISTORY on the Download history page: the list only, ne
         MouseArea { anchors.fill: parent; onClicked: customClearLinksGate.dismiss() }
         Rectangle {
             anchors.centerIn: parent; width: 460
-            implicitHeight: clCol.implicitHeight + 40
+            implicitHeight: b21ClearLinkColumn.implicitHeight + 40
             radius: 14; color: root.surface2; border.color: root.outline
             MouseArea { anchors.fill: parent }
             ColumnLayout {
-                id: clCol; anchors.centerIn: parent; width: parent.width - 40; spacing: 14
+                id: b21ClearLinkColumn; anchors.centerIn: parent; width: parent.width - 40; spacing: 14
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; color: root.textHi; font.pixelSize: 18; font.bold: true; wrapMode: Text.WordWrap; text: "Clear the TIDAL link?" }
                 Text {
                     textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WordWrap
@@ -212,6 +212,13 @@ edit(qml,'''                                PasteGlyph {
                                 }
                                 PasteGlyph {
                                     id: pasteGlyph''')
+# Check only newly introduced identifiers globally; existing inline QML
+# components can legitimately reuse scoped identifiers. Never collide with
+# a B20 root-scope id (clCol belongs to the existing close gate).
+qml_text=(root/qml).read_text(encoding="utf-8")
+for qid in ("customClearLinksGate","b21ClearLinkColumn","customClearLinksButton","customClearLinksConfirm","customClearLinksCancel"):
+    assert len(re.findall(r"\bid\s*:\s*"+re.escape(qid)+r"\b",qml_text))==1, ("duplicate new QML id",qid)
+print("PASS: new Clear links QML IDs unique")
 # Extend the established paste scenario: same real QML, modal cancellation
 # and approval; no live account and no queue/file mutation.
 edit("tests/test_search_paste_autosearch.py",
