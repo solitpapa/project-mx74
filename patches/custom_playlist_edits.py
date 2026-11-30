@@ -71,8 +71,6 @@ def edit_playlist(session, account, playlist_id, source_id, candidate_id, action
     if action == "add":
         if candidate_id in before:
             return True, "Already in playlist."
-        if source_id not in before:
-            return False, "Original no longer present; refresh the playlist."
         check()
         playlist.add([candidate_id], allow_duplicates=False)
     elif action == "remove":
@@ -90,8 +88,8 @@ def edit_playlist(session, account, playlist_id, source_id, candidate_id, action
     fresh = session.playlist(playlist_id)
     after = snapshot(fresh, check)
     if action == "add":
-        if after.count(candidate_id) == 1 and after.count(source_id) == before.count(source_id):
+        if after.count(candidate_id) == 1 and [x for x in after if x != candidate_id] == before:
             return True, "Added to playlist (verified)."
-    elif after.count(source_id) == 0:
+    elif after == [x for x in before if x != source_id]:
         return True, "Removed from playlist (verified)."
     return False, "Playlist changed; result not verified. Refresh before retrying."
