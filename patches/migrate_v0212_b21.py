@@ -219,6 +219,9 @@ qml_text=(root/qml).read_text(encoding="utf-8")
 for qid in ("customClearLinksGate","b21ClearLinkColumn","customClearLinksButton","customClearLinksConfirm","customClearLinksCancel"):
     assert len(re.findall(r"\bid\s*:\s*"+re.escape(qid)+r"\b",qml_text))==1, ("duplicate new QML id",qid)
 print("PASS: new Clear links QML IDs unique")
+# B21 intentionally adds exactly one modal scrim. Keep upstream's
+# opacity/color checks untouched and extend the exact inventory by one.
+edit("tests/test_qml_color_literals.py", "    assert len(scrims) == 20, f\"expected the 20 modal scrims, found {len(scrims)}\"", "    assert len(scrims) == 21, f\"expected the 21 modal scrims (including Clear links), found {len(scrims)}\"")
 # Extend the established paste scenario: same real QML, modal cancellation
 # and approval; no live account and no queue/file mutation.
 edit("tests/test_search_paste_autosearch.py",
