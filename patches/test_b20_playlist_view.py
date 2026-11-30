@@ -154,19 +154,42 @@ def qml_scenario():
         loop=QEventLoop()
         QTimer.singleShot(ms,loop.quit)
         loop.exec()
-    q("bootOverlay.done = true; bootContentShown = 1; root.browsePageKey = 'item:playlist:p'")
+    # Let the offline login callback finish before publishing the playlist:
+    # onLoggedInChanged intentionally clears all account-specific Browse pages.
+    root.setVisible(True)
+    settle(300)
     q(PARK_LOGIN_QML)
+    q("bootOverlay.done = true; bootContentShown = 1")
+    q("root.browseOpen = true; root.libraryOpen = false; root.settingsOpen = false; root.artistOpen = false; root.releasesOpen = false")
     q("termsGate.visible = false; ffmpegGate.visible = false")
+    settle(200)
+    q("root.browsePageKey = 'item:playlist:p'; root.browsePage = null; root.browsePageLoading = true")
     rows=fixtures()
     for r in rows:
         r.update(kind="track",album="",album_id="",duration="3:00",quality="LOSSLESS",art="")
-    root.setProperty("browsePage",{"key":"item:playlist:p","title":"Fixture","header":{"kind":"playlist","id":"p","title":"Fixture","art":"","stats":"5 tracks","playlist_scan_complete":True},"sections":[{"title":"5 tracks","rowKind":"tracks","items":rows}],"error":False})
-    settle(500)
-    sec=root.findChild(QObject,"customPlaylistTrackSection")
-    assert sec is not None
-    f=sec.findChild(QObject,"customPlaylistTrackFilter")
-    sort=sec.findChild(QObject,"customPlaylistTrackSort")
-    direction=sec.findChild(QObject,"customPlaylistTrackDirection")
+    bridge.browsePageLoaded.emit({"key":"item:playlist:p","title":"Fixture","header":{"kind":"playlist","id":"p","title":"Fixture","art":"","stats":"5 tracks","playlist_scan_complete":True},"sections":[{"title":"5 tracks","rowKind":"tracks","data":"","items":rows}],"error":False})
+    # Repeater delegates live in the visual QQuickItem tree, not
+    # necessarily in QObject's ownership tree. Inspect the actual page.
+    def visual_find(item,name):
+        if item.objectName()==name:
+            return item
+        for child in item.childItems():
+            found=visual_find(child,name)
+            if found is not None:
+                return found
+        return None
+    sec=None
+    for _ in range(60):
+        settle(50)
+        sec=visual_find(root.contentItem(),"customPlaylistTrackSection")
+        if sec is not None and not q("root.browsePageBuilding"):
+            break
+    assert q("root.browsePageKey")=="item:playlist:p", "playlist navigation was reset"
+    assert q("root.browsePage.header.kind")=="playlist", "playlist payload not applied"
+    assert sec is not None and sec.isVisible(), "playlist section not visible in visual tree"
+    f=visual_find(sec,"customPlaylistTrackFilter")
+    sort=visual_find(sec,"customPlaylistTrackSort")
+    direction=visual_find(sec,"customPlaylistTrackDirection")
     assert f is not None and sort is not None and direction is not None
     assert q("JSON.stringify(items.map(function(x){return x.num}))",sec)=="[1,2,3,4,5]"
     f.setProperty("text","extended mercier")
