@@ -147,7 +147,7 @@ edit(p, '''        // full-listing wrap grid (drilled "show more" pages).''',
                 model: ["Original order", "Date added", "Release date", "Track title", "Artist"]
                 readonly property var keys: ["original", "added", "release", "title", "artist"]
                 currentIndex: Math.max(0, keys.indexOf(bsec.playlistOrder))
-                onActivated: bsec.changePlaylistOrder(keys[currentIndex])
+                onActivated: function(index) { bsec.changePlaylistOrder(keys[index]) }
                 background: Rectangle { radius: 8; color: root.surface2; border.color: playlistSortBox.popup.visible ? root.accent : root.outline }
                 contentItem: Text { textFormat: Text.PlainText; text: playlistSortBox.displayText; color: root.textHi; font.pixelSize: 14; leftPadding: 10; rightPadding: 24; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
                 delegate: ItemDelegate {
@@ -198,16 +198,21 @@ edit(p, '''        // full-listing wrap grid (drilled "show more" pages).''',
             text: "No matching tracks"; color: root.textLo; topPadding: 16; bottomPadding: 16
         }
         // full-listing wrap grid (drilled "show more" pages).''')
-# Inline component cannot capture outer IDs reliably in all QML scopes.
-# Use an explicit component property for the section and pass it at both sites.
+# QML inline components cannot be nested. Lift the pager to a sibling of
+# BrowseSection, using an explicit section reference rather than captured IDs.
 q = root / p
 s = q.read_text(encoding="utf-8")
 start = s.index("        component PlaylistTrackPager: RowLayout {")
-end = s.index("        Text {\n            visible: bsec.playlistView && bsec.playlistMatches.length === 0", start)
+end = s.index("        PlaylistTrackPager {}", start)
 part = s[start:end]
 part = part.replace("component PlaylistTrackPager: RowLayout {\n", "component PlaylistTrackPager: RowLayout {\n            required property var section\n")
-part = part.replace("bsec.", "section.").replace("PlaylistTrackPager {}", "PlaylistTrackPager { section: bsec }")
-q.write_text(s[:start] + part + s[end:], encoding="utf-8")
+part = part.replace("bsec.", "section.")
+part = "\n".join(line[4:] if line.startswith("    ") else line for line in part.split("\n"))
+s = s[:start] + s[end:]
+s = s.replace("        PlaylistTrackPager {}", "        PlaylistTrackPager { section: bsec }", 1)
+anchor = "    component BrowseSection: Column {"
+assert s.count(anchor) == 1
+q.write_text(s.replace(anchor, part + "\n" + anchor, 1), encoding="utf-8")
 edit(p, '''        // Sub-page links (genre / mood / decade / label tiles).''',
      '''        PlaylistTrackPager { section: bsec }
         // Sub-page links (genre / mood / decade / label tiles).''')

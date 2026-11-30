@@ -1,6 +1,9 @@
 """B20: collection view is independent of TIDAL and the download queue."""
 import json
+import sys
 from pathlib import Path
+# Subprocess script import must resolve THIS reconstructed source tree.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -129,7 +132,7 @@ def qml_scenario():
     from PySide6.QtCore import QEventLoop,QTimer,QUrl,QObject
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine,QQmlEngine,QQmlExpression
-    from _qml_offline import patch_offline
+    from _qml_offline import patch_offline, PARK_LOGIN_QML
     patch_offline()
     from waves.waves_ui.app import _load_mono
     app=QGuiApplication.instance() or QGuiApplication([])
@@ -152,6 +155,8 @@ def qml_scenario():
         QTimer.singleShot(ms,loop.quit)
         loop.exec()
     q("bootOverlay.done = true; bootContentShown = 1; root.browsePageKey = 'item:playlist:p'")
+    q(PARK_LOGIN_QML)
+    q("termsGate.visible = false; ffmpegGate.visible = false")
     rows=fixtures()
     for r in rows:
         r.update(kind="track",album="",album_id="",duration="3:00",quality="LOSSLESS",art="")
