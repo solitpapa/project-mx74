@@ -195,6 +195,7 @@ jobs:
           python ../patches/patch_b19_history_pacing.py .
           cp ../patches/test_b20_playlist_view.py tests/test_b20_playlist_view.py
           python ../patches/patch_b20_playlist_view.py .
+          python ../patches/patch_b20_lavender_cancel.py .
           # Custom recovery intentionally adds one file to factory reset's wipe list.
           # Keep the exact upstream assertion and extend its expected set by that file.
           python - <<'PY'
