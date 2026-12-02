@@ -211,6 +211,41 @@ jobs:
           git rev-parse 'v0.2.13^{commit}' > ../UPSTREAM_COMMIT.txt
           python -m compileall -q waves tests
 
+      - name: Prefer exact verified B21 dependency lock as resolver seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: waves-src
+        run: |
+          set -euo pipefail
+          # Optional seed, not executable environment. If the previous
+          # artifact has expired, use the pinned upstream 0.2.13 lock.
+          archive="$RUNNER_TEMP/b21-lock-transport.zip"
+          if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 75 --max-filesize 40000000 \
+             -H "Authorization: Bearer $GH_TOKEN" \
+             -H "Accept: application/vnd.github+json" \
+             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15433498472/zip" \
+             -o "$archive"; then
+            printf '%s  %s\n' '5f712153cdad83049eee794e810ebdb52a7835ff07ea0f6e7e56aeb9a238f659' "$archive" | shasum -a 256 -c -
+            python - "$archive" <<'PY'
+          import hashlib, io, pathlib, sys, tarfile, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              entry=z.getinfo("Waves-Custom-v0.2.12-Build21-modified-source.tar.gz")
+              assert entry.file_size==25076807,entry.file_size
+              data=z.read(entry)
+          assert hashlib.sha256(data).hexdigest()=="7dc6c7a7a402bb16c02ddd1adf11566f9c503f6c186496193eec6d2b4fb3bc9d"
+          with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
+              member=t.getmember("./poetry.lock")
+              assert member.isfile() and member.size==121193
+              lock=t.extractfile(member).read()
+          assert hashlib.sha256(lock).hexdigest()=="ea44c0d84cb707dd1f7d7d352bec48be80b5c8adc26b4b91a3f34ec776c74304"
+          pathlib.Path("poetry.lock").write_bytes(lock)
+          print("PASS: verified B21 lock seed; resolve only necessary new constraints")
+          PY
+          else
+            echo "B21 artifact unavailable; use pinned upstream seed and fresh audit."
+          fi
+          rm -f "$archive"
+
       - name: Install locked Waves dependencies
         working-directory: waves-src
         run: |
@@ -227,7 +262,12 @@ jobs:
           required={"certifi":"2026.11.20","filelock":"4.3.2","virtualenv":"21.15.14","pillow":"13.0.0","black":"26.10.1","python-discovery":"1.9.9","nuitka":"4.2.2"}
           for name,version in required.items():
               assert versions.get(name)==version,(name,versions.get(name),version)
-          print("PASS: exact audited candidate pins preserved")
+          # No silent rollback of the previously verified runtime versions.
+          from packaging.version import Version
+          minimum={"requests":"2.34.2","mutagen":"1.48.1","dataclasses-json":"0.6.7","pathvalidate":"3.3.1","m3u8":"6.0.0","tidalapi":"0.8.11","python-ffmpeg":"2.0.12","pycryptodome":"3.23.0","urllib3":"2.8.0","charset-normalizer":"3.4.7","idna":"3.15","desktop-notifier":"6.2.0","pyside6":"6.11.1","packaging":"26.4"}
+          for name,version in minimum.items():
+              assert name in versions and Version(versions[name])>=Version(version),(name,versions.get(name),version)
+          print("PASS: exact audited candidate pins preserved; no core runtime dependency downgrades")
           PY
           poetry install --all-extras --with dev --no-root --no-interaction
           poetry run python -c 'import platform,sys; assert platform.machine()=="arm64"; assert sys.version_info[:2]==(3,13)'
@@ -357,7 +397,7 @@ jobs:
             xcodebuild -version
             xcrun clang --version
             poetry run python -VV
-            poetry run python -m nuitka --version
+            poetry run python -c 'from importlib.metadata import version; import sysconfig; print("Nuitka", version("Nuitka")); print("SOABI", sysconfig.get_config_var("SOABI"))'
             # Environment and build recipes determine cache eligibility.
             # Full dependency lock is verified separately; ccache validates
             # each generated C unit, included headers, flags and compiler.
